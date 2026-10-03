@@ -22,6 +22,14 @@
     srawi r3, r21, 20
     clrlwi r21, r21, 12
 
+# --- fn_80041FC4 (panel draw): skip panels parked at the back of a large
+# wheel (flag 0x100, set by mod_WheelPrepare) as well as invisible ones (0x2).
+@ 80042020: rlwinm. r0, r0, 0, 30, 30
+    andi. r0, r0, 0x102
+    cmpwi r0, 0x2
+@ 80042024: bne .L_8004202C
+    beq .L_8004202C
+
 # --- fn_800424EC: build the song wheel
 @ 8004257C: stw r0, 0x144(r31)
     lwz r3, 0x114(r31)

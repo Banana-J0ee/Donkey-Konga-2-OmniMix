@@ -2,6 +2,13 @@
 # order table (every song, then the command panel). The mod builds it at boot
 # (gShopOrder, N + 1 entries).
 
+# fn_80049274 (shop panel draw): skip parked panels, as in fn_80041FC4
+@ 8004929C: rlwinm. r0, r0, 0, 30, 30
+    andi. r0, r0, 0x102
+    cmpwi r0, 0x2
+@ 800492A0: bne .L_800492A8
+    beq .L_800492A8
+
 # fn_80049490 (constructor): panel count
 @ 80049498: li r7, 0x21
     LOAD_SONGS r7, 1

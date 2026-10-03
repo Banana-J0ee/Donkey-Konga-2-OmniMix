@@ -197,6 +197,14 @@ void mod_BuildVisibleSongs(u8 *list)
  * and panels more than half a (retail) turn away are parked at the back.
  */
 #define WHEEL_RETAIL_PANELS 34
+/*
+ * Panels parked at the back are not drawn. Every panel drawn adds to the
+ * frame's display list, and that buffer is sized for the retail wheel: with a
+ * hundred panels it overflows into its own bookkeeping and the game crashes
+ * when the frame is sent to the GPU. The panel draw functions test this bit
+ * (unused by the game) next to the panel's own "visible" bit.
+ */
+#define PANEL_PARKED 0x100
 static s32 *sWheelAngles;
 static s32 sWheelCapacity;
 s32 *gWheelCur; /* angle table the layout code reads during the current update */
@@ -205,6 +213,7 @@ static s32 *wheel_angles(u8 *list)
 {
     int count = *(s32 *)(list + 0x114);
     s32 *angles = *(s32 **)(list + 0x110);
+    u8 **panels = *(u8 ***)(list + 0x10c);
     int i;
 
     if (count <= WHEEL_RETAIL_PANELS)
@@ -215,12 +224,17 @@ static s32 *wheel_angles(u8 *list)
         sWheelCapacity = count;
     }
     for (i = 0; i < count; i++) {
+        u32 *flags = (u32 *)(panels[i] + 0x10c);
         s32 a = angles[i] & 0xFFFF;
         if (a >= 0x8000)
             a -= 0x10000; /* signed distance from the front of the wheel */
         a = a * count / WHEEL_RETAIL_PANELS;
-        if (a > 0x7FFF || a < -0x7FFF)
+        if (a > 0x7FFF || a < -0x7FFF) {
             a = 0x8000;
+            *flags |= PANEL_PARKED;
+        } else {
+            *flags &= ~PANEL_PARKED;
+        }
         sWheelAngles[i] = a & 0xFFFF;
     }
     return sWheelAngles;
@@ -241,6 +255,9 @@ void mod_WheelSpread(u8 *list)
         return;
     for (i = 0; i < count; i++)
         angles[i] = (s32)(((u32)i << 16) / (u32)count);
+    /* mark the parked panels now, in case a frame is drawn before the first
+     * layout pass */
+    wheel_angles(list);
 }
 
 /* Called at the top of the wheel layout function (fn_80042C60). */

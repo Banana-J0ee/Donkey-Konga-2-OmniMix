@@ -934,9 +934,11 @@ def test_wheel_layout_many():
         this = e.malloc(0x18c)
         e.call("fn_80042304", this, 3, 0, 0, count)
         e.call("fn_800424EC", this, max_steps=400_000_000)   # spreads the panels (fn_8004A174 + mod_WheelSpread)
+        panels = e.r32(this + 0x10c)
+        early = sum(1 for k in range(count) if not e.r32(e.r32(panels + 4 * k) + 0x10c) & 0x100)
+        check(30 <= early <= 34, f"N={n}: only {early} panels are drawable before the first layout pass")
         e.w32(this + 0x100, 0)
         e.call("fn_80042C60", this)
-        panels = e.r32(this + 0x10c)
         worst = 0.0
         for k in range(-6, 7):
             got = struct.unpack(">3f", e.read(e.r32(panels + 4 * (k % count)) + 0xf8, 12))
@@ -947,6 +949,30 @@ def test_wheel_layout_many():
         speed = e.r32(this + 0x144)
         step = 0x10000 // count
         check(1 <= speed and 10 <= step / speed <= 20, f"N={n}: one step of the wheel takes about as long as in retail ({step / speed:.1f} frames)")
+
+        # Panels parked at the back must not be drawn: the frame's display
+        # list buffer is sized for the retail wheel.
+        PARKED = 0x100
+        angles = e.r32(this + 0x110)
+        ptrs = [e.r32(panels + 4 * k) for k in range(count)]
+        for turn in (0, 0x1234, 0x8000, 0xFFF0):
+            for k in range(count):
+                e.w32(angles + 4 * k, ((k << 16) // count + turn) & 0xFFFF)
+            e.call("fn_80042C60", this)
+            shown = [k for k in range(count) if not e.r32(ptrs[k] + 0x10c) & PARKED]
+            front = min(range(count), key=lambda k: min(e.r32(angles + 4 * k), 0x10000 - e.r32(angles + 4 * k)))
+            near = {(front + d) % count for d in range(-15, 16)}
+            check(30 <= len(shown) <= 34 and near <= set(shown),
+                  f"N={n}, wheel turned {turn:#x}: {len(shown)} panels around the cursor are drawn, the rest are skipped")
+        for draw in ("fn_80041FC4", "fn_80049274"):
+            for k, want in ((shown[0], True), (next(k for k in range(count) if k not in shown), False)):
+                q = ptrs[k]
+                e.w32(q + 0x104, 4)                       # state: on screen
+                e.w32(q + 0x10c, e.r32(q + 0x10c) | 2)    # visible
+                m.g.log.clear()
+                e.call(draw, q)
+                drew = len(m.g.log) > 0
+                check(drew == want, f"N={n}: {draw} {'draws' if want else 'skips'} a panel that is {'near the cursor' if want else 'parked'}")
 
 
 EXTRA += [test_many_songs_modes, test_many_songs_wheel, test_many_songs_records, test_wheel_layout_many]

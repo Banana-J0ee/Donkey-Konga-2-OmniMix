@@ -20,7 +20,7 @@ ending song, then the tutorial. At boot the mod counts the `SONGNAME` entries an
 | Shop order | 33 pointers into that table | `gShopOrder`, built at boot |
 | Freestyle music menu | 36-entry array inside the object | array moved to the end of a larger allocation |
 | Challenge course | 32-entry array inside the object, unrolled shuffle | array at the end of a larger allocation, loop shuffle |
-| Song wheel | spacing and speed for 34 panels | exact spacing; angles stretched so neighbours keep the retail spacing, far panels park at the back; speed scaled |
+| Song wheel | spacing and speed for 34 panels | exact spacing; angles stretched so neighbours keep the retail spacing, far panels park at the back and are not drawn; speed scaled |
 | Play-count ranking | 6 × 32 fixed table of every song | the 32 most played of N |
 | Stream paths | 54 fixed strings | `stream/score/NN.dsp` built from the id (NN = song index + 1) |
 | Save data | one `0x3998`-byte block with tables for 32 songs | 8 such blocks ("pages") back to back; song s lives in page s / 32, slot s % 32 |
@@ -35,6 +35,15 @@ instead of 2. The file is 31 card blocks (data, backup copy, header) and is name
 Scores are stored by song index: reordering `songlist.txt` moves scores to other songs.
 
 Non-song data (coins, unlocked items, options) lives in page 0 at its retail offsets.
+
+### Drawing limits
+
+Everything drawn in a frame is recorded in a fixed 1 MB buffer (`nuSysPacket`, half per frame)
+with its bookkeeping growing down from the top; there is no overflow check until the frame is
+sent. The retail wheel of 34 panels fits; a hundred panels do not, and the game dies in
+`fn_8008242C` walking a corrupted packet list ("Invalid read ... PC = 0x800824a8"). The panel
+draw functions (`fn_80041FC4`, shop: `fn_80049274`) therefore skip panels flagged as parked
+(bit `0x100` of the panel flags, set by `mod_WheelPrepare`), so at most 33 panels are drawn.
 
 ## Source layout
 
@@ -112,8 +121,7 @@ ELFs with the allocator, resource manager and a few leaf functions hooked.
   song on a built disc and checks that the file exists.
 
 ```
-python tools/local/test_mod.py
-python tools/local/test_diff.py [name ...]
+python tools/local/test_mod.py [-v] [name ...]     # runs both files; names filter the tests
 ```
 
 ## Known gaps
