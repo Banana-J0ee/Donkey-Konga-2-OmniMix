@@ -24,16 +24,19 @@ The first run downloads the toolchain, splits the DOL, relinks it and checks the
 
 ## Song-list mod
 
-`docs/dynamic_songs.md` describes the work towards a song list that is not fixed at 33.
-After the first `ninja` run (which fetches the tools and splits the DOL):
+The song list is read from `Resource/SongInfo.res` instead of being fixed at 32 songs, so
+songs from other discs (or custom ones) can be added. See `docs/dynamic_songs.md`.
 
 ```
+python tools/local/build_mod.py --no-patches --mode shift -o build/GY2E01/orig/main.dol
+                                                     # relink check: must report MATCHES original
 python tools/local/build_mod.py                      # patched DOL -> build/GY2E01/mod/main.dol
-python tools/local/build_mod.py --no-patches --mode shift   # must report MATCHES original
-python tools/local/build_iso.py <extracted disc> out.iso --dol build/GY2E01/mod/main.dol
+python tools/songs/songtool.py build <extracted disc> <song library> out_disc \
+       --dol build/GY2E01/mod/main.dol --iso out.iso
 ```
 
-This path uses GNU binutils only; the Metrowerks toolchain is not needed for it.
+This path needs GNU binutils for PowerPC and clang; the Metrowerks toolchain is not needed.
+The asm it patches comes from `dtk dol split` (the first `ninja` run does this).
 
 ## Where to start
 

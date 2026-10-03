@@ -1,90 +1,129 @@
-# Dynamic song list — findings and plan
+# Dynamic song list
 
-Goal: a Donkey Konga 2 build whose song list is as long as the song files on the disc,
-so the US, EU and JP track lists, Donkey Konga 3 tracks and custom tracks can live on one disc.
+Goal: a Donkey Konga 2 build whose song list is as long as the song table on the disc,
+so the US and EU track lists, Donkey Konga 3 tracks and custom tracks can live on one disc.
 
-Status: toolchain proven by static checks, game changes not started. Nothing here has been
-run in an emulator yet.
+Status: implemented for `GY2E01` (USA). The patched executable passes the emulator test
+suite described below. It has **not** been confirmed on Dolphin or hardware yet beyond the
+layout-only test builds (which boot and play).
 
-## What the four discs contain
+## How it works
 
-| Disc | ID | SongInfo entries | Charts | Song streams | Notes |
-|---|---|---|---|---|---|
-| DK2 USA | GY2E01 | 34 (33 songs + tutorial) | 291 `.mid` | 34 | Base for this project |
-| DK2 Europe | GY2P01 | 35 (34 + tutorial) | 300 | 35 | Per-language `SongInfo_xx.res`; 14 titles shared with USA, 20 not |
-| DK2 Japan | GY2J01 | compiled into the DOL | 295 | 35 | No `Resource/` folder: metadata has to be pulled from its DOL or re-authored |
-| DK3 Japan | GY3J01 | 58 (57 + tutorial) | 360 | 58 | Same `SongInfo.res` keys as DK2 |
+`Resource/SongInfo.res` is the song table: one block per song, regular songs first, then the
+ending song, then the tutorial. At boot the mod counts the `SONGNAME` entries and sets
+`gNumSongs` = entries − 2. Everything that used to assume 32 regular songs reads that value:
 
-Roughly 130 distinct songs once overlaps are removed. Song audio is about 5 MB per track,
-so space on the disc is not a constraint.
+| Area | Retail | Mod |
+|---|---|---|
+| Song ids | 0–31 songs, 32 ending, 33 random/tutorial, 34–35 extras as literals | N, N+1, N+2, N+3 computed from `gNumSongs` |
+| Song select order | 34-entry table in the executable | `gSongOrder`, built at boot (SongInfo order, then Random, then the command panel) |
+| Shop order | 33 pointers into that table | `gShopOrder`, built at boot |
+| Freestyle music menu | 36-entry array inside the object | array moved to the end of a larger allocation |
+| Challenge course | 32-entry array inside the object, unrolled shuffle | array at the end of a larger allocation, loop shuffle |
+| Song wheel | spacing and speed for 34 panels | exact spacing; angles stretched so neighbours keep the retail spacing, far panels park at the back; speed scaled |
+| Play-count ranking | 6 × 32 fixed table of every song | the 32 most played of N |
+| Stream paths | 54 fixed strings | `stream/score/NN.dsp` built from the id (NN = song index + 1) |
+| Save data | one `0x3998`-byte block with tables for 32 songs | 8 such blocks ("pages") back to back; song s lives in page s / 32, slot s % 32 |
 
-## What is already data-driven (USA)
+Limit: 254 regular songs (some save counters are single bytes).
 
-- `Resource/SongInfo.res` is plain text, one block per song:
-  `SONGNAME, FILENAME, OFFSET, LENGTH, PRICE, 1E, 1H, 1X, 2E, 2H, 2X, 4, B, C, RUBY, COMMENT, GENRE`.
-- `CResourceBundle` (`Resource.cc`) stores it as parallel key/value arrays.
-  `fn_8006A700(bundle, key, n)` returns the value of the n-th occurrence of `key`, so
-  "song n's FILENAME" is a lookup, not a table in the executable.
-- The chart loader `fn_80024070` builds `Score/` + `FILENAME` + suffix + `.mid` from that lookup.
-- Nothing about titles, genres, prices or difficulty stars is in the executable.
+### Save file
 
-So the number of songs can be learned at boot by counting `SONGNAME` keys. What is hard-coded
-is every place that assumes that number is 33.
+The memory-card code is generic in the number of data blocks, so the save simply asks for 15
+instead of 2. The file is 31 card blocks (data, backup copy, header) and is named
+`DONKEY KONGA 2 SONGMOD`, so it never collides with a retail save. Retail saves are not read.
+Scores are stored by song index: reordering `songlist.txt` moves scores to other songs.
 
-## What is hard-coded
+Non-song data (coins, unlocked items, options) lives in page 0 at its retail offsets.
 
-1. **Song id constants.** Ids 0–32 are songs (32 is the unlockable one, gated by a save flag),
-   33 means "random", 34 and 35 are two extra menu entries, and SongInfo entry 33 is the tutorial.
-   These appear as literal compares (`cmpwi rX, 0x20/0x21/0x22/0x23/0x24`) and as `% 33`
-   in the random pick. `dynamic_songs_sites.tsv` lists 114 candidate sites in 44 functions;
-   6 functions have been read and confirmed so far, the rest are "to review" and some will
-   turn out to be unrelated uses of the same numbers.
-2. **Fixed arrays inside objects.** Example: the Adlib (freestyle) song menu stores its list in a
-   36-entry array inside the mode object (`fn_800081D8`). The other modes' select screens
-   have not been read yet and very likely do the same.
-3. **Stream paths.** `fn_8006E7F4` builds 54 fixed path strings (`stream/main/*` ×20, then
-   `stream/score/01`–`34`) from a name table at `0x800EEE7C`. Song n plays stream id n + 20.
-4. **Save data.** The memory-card block is `0x3998` bytes with fixed offsets. It holds
-   per-song score tables for exactly 32 songs (`fn_8006B0E4`): six tables of 32 × 3 ranks,
-   plus further 32-entry tables and per-song flag bytes. More songs cannot fit in this layout.
+## Source layout
 
-Item 4 is the real constraint. A longer list needs a new save layout, so a save from the
-modded game and a save from the retail game will not be interchangeable.
+- `mod/src/songs.c` — song count, order tables, stream paths, wheel helpers, ranking screen.
+- `mod/src/save.c` — save paging: wrappers around the game's per-song accessors that swap
+  the right page in, per-page initialisation and validation.
+- `mod/src/mod_macros.inc` — `LOAD_SONGS` / `CMPW_SONGS` used by the patches.
+- `mod/patches/*.patch` — instruction-level changes to the game, grouped by area. Format:
+  `@ ADDRESS[+N]: original instruction` followed by the replacement lines; the original text
+  is checked before patching. `@rename OLD NEW` renames a game function so the mod can
+  define the original name.
+- `docs/dynamic_songs_sites.tsv` — the candidate sites that were reviewed.
 
-## Build pipeline (done)
+## Building
 
-`tools/local/` adds a second, fully open build path next to the usual Metrowerks one:
+`tools/local/` is a second, fully open build path next to the usual Metrowerks one. It needs
+`powerpc-eabi-as`/`ld` (devkitPPC or any GNU binutils for PowerPC) and clang.
 
-- `build_mod.py` — applies `mod/patches/*.patch` to dtk's split asm, assembles with GNU `as`,
-  adds `mod/src/*.s`, links with GNU `ld`, writes a DOL.
-  With no patches the output is byte-identical to the retail `main.dol`
-  (SHA-1 `580437dd…5448`), so the relink itself is verified.
+```
+python tools/local/build_mod.py --no-patches --mode shift -o build/GY2E01/orig/main.dol
+    # relink check: must report MATCHES original (SHA-1 580437dd…5448)
+python tools/local/build_mod.py
+    # patched DOL -> build/GY2E01/mod/main.dol
+```
+
 - `--mode fixed` (default): every patched function is moved to a new `.modtext` section after
-  the game's data and nothing else changes address. Lowest risk.
-- `--mode shift`: patches are applied in place and everything after them moves. Cleaner, but
-  relies on dtk having found every pointer in the data sections.
-- `apply_patches.py` — the patch format: `@ ADDRESS: original instruction` followed by the
-  replacement lines. The original text is checked before patching.
-- `build_iso.py` — rebuilds a disc image from an extracted `sys/` + `files/` folder and
-  regenerates the file table, so added song files need no other bookkeeping. Round-trips
-  the retail disc (all files identical after re-extraction).
-- `dis.py`, `string_xrefs.py`, `dol_diff.py` — reading aids.
+  the game's data and nothing else changes address.
+- `--mode shift`: patches are applied in place and everything after them moves.
 
-`mod/tests/shift_test.patch` is a layout-only test (16 no-ops in the chart loader).
+Both layouts boot and play in Dolphin.
 
-## Plan
+## Song library and disc builder
 
-1. **Boot test** the two layout test builds in Dolphin: title → pick a song → notes appear.
-   This decides whether `shift` mode can be trusted or everything stays in `fixed` mode.
-2. **Song count at boot**: count `SONGNAME` entries, store `gNumSongs`; replace the id
-   constants (random = N, extras = N+1, N+2, tutorial = entry N).
-3. **Stream paths on demand**: build `stream/score/NN.dsp` from the song id instead of the
-   54-entry table.
-4. **Select screens**: replace the embedded fixed arrays with allocations sized from N.
-5. **Save data**: new layout with per-song tables sized from N and a larger card file.
-6. **Disc builder**: a PC-side script that takes per-song folders (chart `.mid` files,
-   `.dsp`, a small metadata file), writes `SongInfo.res`, numbers the streams and builds the ISO.
-   Importers for the EU, JP and DK3 discs feed the same folders.
+`tools/songs/songtool.py` keeps songs as folders (`info.txt`, nine chart `.mid` files,
+`audio.dsp`) and builds a disc from them:
 
-Steps 2–3 can be tested with the stock 33 songs (the game should behave exactly as before).
-Step 4 is the first point where a 34th song can appear.
+```
+python tools/songs/songtool.py import <extracted DK2 USA>    library --prefix us_ --base
+python tools/songs/songtool.py import <extracted DK2 Europe> library --prefix eu_
+python tools/songs/songtool.py import <extracted DK3>        library --prefix dk3_
+python tools/songs/songtool.py build  <extracted DK2 USA> library out_disc \
+       --dol build/GY2E01/mod/main.dol --iso out.iso
+```
+
+`library/songlist.txt` is the order of the songs in the game; edit it to reorder or drop songs.
+To add a custom song, make a folder with the same files and add its name to the list.
+
+- Songs whose title is already in the library are skipped on import (14 titles are shared
+  between the US and EU discs).
+- Songs that ship with only some charts (21 DK3 songs have only the normal-difficulty ones)
+  get the missing charts derived from the ones they have.
+- The builder also rewrites the "5 blocks" memory-card messages to "31 blocks".
+
+What the four discs give:
+
+| Disc | ID | Regular songs | Imported |
+|---|---|---|---|
+| DK2 USA | GY2E01 | 32 | 32 |
+| DK2 Europe | GY2P01 | 33 | 20 (the rest are on the US disc) |
+| DK3 Japan | GY3J01 | 56 | 56 |
+| DK2 Japan | GY2J01 | 33 | none yet: its song table is inside its executable |
+
+## Tests
+
+There is no way to run the game in the build environment, so the mod is checked with a small
+PowerPC interpreter (`tools/local/ppcemu.py`) that executes functions straight from the linked
+ELFs with the allocator, resource manager and a few leaf functions hooked.
+
+- `tools/local/test_diff.py` — runs the same game function in the retail and the patched
+  build with the stock 32 songs and compares results, memory writes and outgoing calls
+  (menus, song wheel, shop, Challenge course, records, ranking screen, mode and screen
+  factories). Then runs the patched build alone with 3, 40, 130 and 254 songs.
+- `tools/local/test_mod.py` — song table initialisation, stream paths, save paging.
+- `built_discs` in `test_diff.py` asks the patched code for every chart and stream of every
+  song on a built disc and checks that the file exists.
+
+```
+python tools/local/test_mod.py
+python tools/local/test_diff.py [name ...]
+```
+
+## Known gaps
+
+- Not covered by the emulator tests: the Freestyle per-frame update (`fn_80006580`) and four
+  readers of the Challenge course list — both are one-line offset/constant changes.
+- Drawing and timing are untested: more than a hundred panels on the wheel, the cost of
+  building the wheel (it grows with the square of the song count), 31-block card writes.
+- DK3 titles are Japanese. The US disc's font has the Japanese glyph pages, but DK3's font is
+  slightly larger than DK2's, so a few characters may be missing.
+- DK3 charts are assumed to use only note types DK2 understands.
+- The list is shown in `songlist.txt` order; the retail game's hand-made order is not kept.
+- DK2 Japan songs need an extractor for the table in that disc's executable.
