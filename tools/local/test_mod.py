@@ -157,13 +157,15 @@ def test_init_and_paths():
     check(g3.e.r32(g3.e.sym("gNumSongs")) == 254, "song count is capped at 254")
 
 
-def make_songinfo(n_regular):
+def make_songinfo(n_regular, return_every=None):
     out = ["#SongInfo", ""]
     names = [f"song{i:03d}" for i in range(n_regular)] + ["ending", "tutorial"]
     for i, nm in enumerate(names):
         out += [f"#{i + 1}", f"SONGNAME={nm.title()}", f"FILENAME={i + 1:02d}{nm}", "OFFSET=1.5", "LENGTH=180",
                 "PRICE=1000", "1E=1", "1H=2", "1X=3", "2E=1", "2H=2", "2X=3", "4=1", "B=1", "C=1", "RUBY=",
                 "COMMENT=", f"GENRE={1 + i % 2}", ""]
+    if return_every is not None:
+        out += [f"RETURN_EVERY={return_every}", ""]
     return "\r\n".join(out).encode("shift_jis")
 
 

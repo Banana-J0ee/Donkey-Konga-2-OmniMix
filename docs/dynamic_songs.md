@@ -16,8 +16,9 @@ ending song, then the tutorial. At boot the mod counts the `SONGNAME` entries an
 | Area | Retail | Mod |
 |---|---|---|
 | Song ids | 0–31 songs, 32 ending, 33 random/tutorial, 34–35 extras as literals | N, N+1, N+2, N+3 computed from `gNumSongs` |
-| Song select order | 34-entry table in the executable | `gSongOrder`, built at boot (SongInfo order, then Random, then the command panel) |
-| Shop order | 33 pointers into that table | `gShopOrder`, built at boot |
+| Song select order | 34-entry table in the executable | `gSongOrder`, built at boot: SongInfo order, then Random, then the command ("return") panel; `gWheelCount` entries |
+| Return panels | one command panel | optionally one more after every k songs (`RETURN_EVERY=k` at the end of SongInfo.res) |
+| Shop order | 33 pointers into that table | `gShopOrder`, built at boot: every wheel entry except Random |
 | Freestyle music menu | 36-entry array inside the object | array moved to the end of a larger allocation |
 | Challenge course | 32-entry array inside the object, unrolled shuffle | array at the end of a larger allocation, loop shuffle |
 | Song wheel | spacing and speed for 34 panels | exact spacing; angles stretched so neighbours keep the retail spacing, far panels park at the back and are not drawn; speed scaled |
@@ -97,6 +98,9 @@ To add a custom song, make a folder with the same files and add its name to the 
 - Songs that ship with only some charts (21 DK3 songs have only the normal-difficulty ones)
   get the missing charts derived from the ones they have.
 - The builder also rewrites the "5 blocks" memory-card messages to "31 blocks".
+- `--return-every K` writes `RETURN_EVERY=K` into SongInfo.res: the song wheel and the shop get
+  an extra return panel after every K songs. Default: 5 on discs with more than 32 songs, none
+  otherwise; `--return-every 0` turns it off.
 
 What the four discs give:
 

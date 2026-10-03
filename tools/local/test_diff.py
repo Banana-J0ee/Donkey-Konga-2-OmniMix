@@ -699,9 +699,9 @@ EXTRA += [test_level_menu, test_shop_update, test_adlib_mode_object]
 class Modded:
     """The modded build with a generated song list of n regular songs."""
 
-    def __init__(self, n, seed=1, allow=()):
+    def __init__(self, n, seed=1, allow=(), return_every=None):
         self.n = n
-        self.g = g = Game(MOD_ELF, make_songinfo(n), seed)
+        self.g = g = Game(MOD_ELF, make_songinfo(n, return_every), seed)
         self.e = e = g.e
         e.call("mod_InitSongs")
         self.pair = p = Pair.__new__(Pair)
@@ -1069,7 +1069,96 @@ def test_wheel_scroll():
         check(at_rest(), f"N={n}: wheel at rest and aligned after mixed input")
 
 
-EXTRA += [test_many_songs_modes, test_many_songs_wheel, test_many_songs_records, test_wheel_layout_many, test_wheel_scroll]
+def test_return_panels():
+    """RETURN_EVERY=k in SongInfo.res: an extra command panel after every k songs."""
+    RET, RND = 0xFFFE, 0x100
+    for n, every in ((108, 5), (32, 5), (10, 5), (7, 3), (40, 0), (6, 9)):
+        # panel base constructors are run for real here: they set the "selectable" flag
+        m = Modded(n, seed=9, return_every=every, allow=SCROLL_ALLOW | {
+            "fn_8004F33C", "fn_8004BE2C", "fn_8003B8CC", "fn_80059598", "fn_8004BCB0", "fn_80041DAC"})
+        e = m.e
+        want = []
+        for i in range(n):
+            if every and 0 < every < n and i and i % every == 0:
+                want.append(RET)
+            want.append(i)
+        want += [RND, RET]
+        wc = e.r32(e.sym("gWheelCount"))
+        order = e.r32(e.sym("gSongOrder"))
+        got = [e.r32(order + 4 * i) for i in range(wc)]
+        check(e.r32(e.sym("gNumSongs")) == n and got == want,
+              f"N={n}, every {every}: {wc} wheel panels, a return panel after every {every} songs, then Random and return")
+        shop = e.r32(e.sym("gShopOrder"))
+        sp = [e.r32(shop + 4 * i) for i in range(wc)]
+        check(sp[-1] == 0 and [e.r32(q) for q in sp[:-1]] == [v for v in want if v != RND],
+              f"N={n}, every {every}: shop lists the same panels without Random")
+
+        # song wheel
+        this = m.guarded(0x18c)
+        e.call("fn_80042304", this, 0, 0, 0, wc)
+        e.call("fn_800424EC", this, max_steps=400_000_000)
+        panels = e.r32(this + 0x10c)
+        pn = [e.r32(panels + 4 * i) for i in range(wc)]
+        types = [e.r32(q + 0x110) for q in pn]
+        cmd_type = types[-1]
+        check(cmd_type != 0x13 and all((t == cmd_type) == (v == RET) for t, v in zip(types, want)),
+              f"N={n}, every {every}: return panels are command panels, the rest song panels")
+        vis = [e.r32(e.r32(this + 0x178) + 4 * i) for i in range(e.r32(this + 0x174))]
+        enabled = [v for v, q in zip(want, pn) if v < RND and e.r32(q + 0x10c) >> 31]
+        check(vis == enabled and vis == list(range(n)), f"N={n}, every {every}: Random picks from all {n} songs and nothing else")
+        check(m.guard_ok(this, 0x18c), f"N={n}, every {every}: wheel object not overrun")
+        sel = []
+        for pos, v in enumerate(want):
+            if v == RND:
+                continue
+            e.w32(this + 0x104, pos)
+            sel.append(e.call("fn_80043454", this))
+        check(sel == [cmd_type if v == RET else 0x13 | (v << 16) for v in want if v != RND],
+              f"N={n}, every {every}: confirming on each panel selects its song, or returns")
+        # scrolling passes over the return panels like any other panel
+        fake_vtable(e, this)
+        e.w32(this + 0xfc, 0)
+        e.w32(this + 0x104, 0)
+        e.call("fn_8004A174", this)
+        if wc > 34:
+            e.call("mod_WheelSpread", this)
+        tr = drive_wheel(m.g, this, [2] * (1200 + 20 * wc) + [0] * 40)
+        check(len({c for c, s in tr}) == wc, f"N={n}, every {every}: scrolling reaches all {wc} panels")
+        e.call("fn_80043774", this)   # stop previews: walks the whole order table
+
+        # shop
+        this = m.guarded(0x190)
+        e.call("fn_80049490", this, 0xc, 0, 2)
+        check(e.r32(this + 0x114) == wc - 1, f"N={n}, every {every}: shop wheel has {wc - 1} panels")
+        e.call("fn_80049530", this, max_steps=400_000_000)
+        check(m.guard_ok(this, 0x190), f"N={n}, every {every}: shop object not overrun")
+        panels = e.r32(this + 0x10c)
+        shop_vals = [v for v in want if v != RND]
+        prices = [e.r32(e.r32(panels + 4 * i) + 0x160) for i, v in enumerate(shop_vals) if v != RET]
+        check(prices == [1000] * n, f"N={n}, every {every}: shop song panels carry their price")
+        # after a purchase the shop position becomes a wheel position
+        e.hook("fn_800481C4", lambda e: e.ret(1))
+        fake_vtable(e, this)
+        ok = True
+        for pos, v in enumerate(shop_vals):
+            if v == RET:
+                continue
+            e.w32(this + 0x104, pos)
+            e.w32(this + 0x15c, 2)
+            e.w32(e.r32(this + 0x18c) + 0x10c, 0x80000000)
+            e.w32(e.sym("lbl_801BE9CC"), 0x9999)
+            e.call("fn_80049AA8", this)
+            wpos = e.r32(e.sym("lbl_801BE9CC"))
+            ok &= wpos < wc and want[wpos] == v
+        check(ok, f"N={n}, every {every}: after buying a chart the song wheel opens on that song")
+
+    # the level menu counts bought expert charts over the whole table
+    m = Modded(12, seed=3, return_every=5)
+    check(m.e.r32(m.e.sym("gWheelCount")) == 16, "N=12, every 5: 16 wheel panels")
+
+
+EXTRA += [test_many_songs_modes, test_many_songs_wheel, test_many_songs_records, test_wheel_layout_many, test_wheel_scroll,
+          test_return_panels]
 
 
 # ---- built discs ----------------------------------------------------------------------

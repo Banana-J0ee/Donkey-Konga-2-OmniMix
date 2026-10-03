@@ -1,6 +1,7 @@
 # Song select screens. Retail drives them from a 34-entry order table in
 # .rodata (lbl_800DF314: 32 songs, 0x100 = "Random", 0xFFFE = command panel).
-# The mod builds that table at boot (gSongOrder, N + 2 entries).
+# The mod builds that table at boot (gSongOrder, gWheelCount entries: the
+# songs, optional extra command panels between them, Random, command panel).
 
 # --- fn_8003CE68: level menu; the last level needs every expert chart bought
 @ 8003D000: lis r3, lbl_800DF314@ha
@@ -8,7 +9,7 @@
 @ 8003D008: addi r20, r3, lbl_800DF314@l
     lwz r20, gSongOrder@l(r3)
 @ 8003D038: cmpwi r22, 0x22
-    CMPW_SONGS r22, 2
+    CMPW_WHEEL r22
 @ 8003D040: cmpwi r21, 0x20
     CMPW_SONGS r21
 
@@ -42,20 +43,20 @@
 @ 80042610: addi r29, r3, lbl_800DF314@l
     lwz r29, gSongOrder@l(r3)
 @ 80042884: cmpwi r25, 0x22
-    CMPW_SONGS r25, 2
+    CMPW_WHEEL r25
 @ 8004289C: bl fn_8004A174
     bl fn_8004A174
     mr r3, r31
     bl mod_WheelSpread
 @ 800428E0: cmpwi r16, 0x22
-    CMPW_SONGS r16, 2
+    CMPW_WHEEL r16
 @ 80042960: cmpwi r18, 0x22
-    CMPW_SONGS r18, 2
+    CMPW_WHEEL r18
 # "more than 30 of the 32 songs unavailable": disable Random
 @ 8004296C: cmpwi r16, 0x1e
     CMPW_SONGS r16, -2
 @ 80042A24: cmpwi r20, 0x22
-    CMPW_SONGS r20, 2
+    CMPW_WHEEL r20
 @ 80042A30: cmpwi r18, 0x1e
     CMPW_SONGS r18, -2
 # list of selectable songs for Random: was 32 entries, filled by a loop
@@ -136,15 +137,15 @@
 @ 80043788: addi r31, r3, lbl_800DF314@l
     lwz r31, gSongOrder@l(r3)
 @ 800437B8: cmpwi r29, 0x22
-    CMPW_SONGS r29, 2
+    CMPW_WHEEL r29
 
 # --- fn_8004EE34: the three places a song wheel is created (panel count)
 @ 8004EF00: li r7, 0x22
-    LOAD_SONGS r7, 2
+    LOAD_WHEEL r7
 @ 8004EF8C: li r7, 0x22
-    LOAD_SONGS r7, 2
+    LOAD_WHEEL r7
 @ 8004EFEC: li r7, 0x22
-    LOAD_SONGS r7, 2
+    LOAD_WHEEL r7
 
 # --- fn_8004ACD8 (wheel input): wrapped in songs.c so long wheels speed up
 # while the player keeps scrolling

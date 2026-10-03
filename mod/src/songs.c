@@ -6,7 +6,12 @@
 
 s32 gNumSongs = 32; /* retail value until SongInfo.res has been read */
 s32 *gSongOrder;
+s32 gWheelCount = 34;
+s32 gReturnEvery;
 s32 **gShopOrder;
+
+#define ORDER_RANDOM 0x100
+#define ORDER_COMMAND 0xFFFE /* the "return" panel */
 
 /* Retail order table, used until mod_InitSongs has run (it never should be:
  * the menus are created long after the resources are loaded). */
@@ -30,14 +35,36 @@ static int count_key(const ResBundle *b, const char *key)
     return n;
 }
 
+/* Value of an optional number setting in a bundle, or `fallback`. */
+static int setting(const ResBundle *b, const char *key, int fallback)
+{
+    int i;
+    for (i = 0; i < b->count; i++) {
+        if (str_eq(b->keys[i], key)) {
+            const char *v = b->values[i];
+            int n = 0, digits = 0;
+            while (*v == ' ')
+                v++;
+            for (; *v >= '0' && *v <= '9'; v++, digits++)
+                n = n * 10 + (*v - '0');
+            return digits ? n : fallback;
+        }
+    }
+    return fallback;
+}
+
 /*
  * Called once, when the resource manager has finished loading and parsing
  * every file in Resource/ (hooked at the end of fn_8006AAC8).
+ *
+ * SongInfo.res may end with the line RETURN_EVERY=k: the song wheel then gets
+ * an extra command ("return") panel after every k songs, so that leaving a
+ * long list does not mean scrolling to its end.
  */
 void mod_InitSongs(void)
 {
     ResBundle *info = fn_8006ABD8(fn_8006AD58(), "SongInfo");
-    int entries, n, i;
+    int entries, n, i, every, extra, w, s;
 
     if (gSongOrder != NULL || info == NULL)
         return;
@@ -52,20 +79,32 @@ void mod_InitSongs(void)
         n = SAVE_PAGES * SONGS_PER_PAGE;
     gNumSongs = n;
 
-    gSongOrder = fn_800845BC((n + 2) * sizeof(s32));
-    for (i = 0; i < n; i++)
-        gSongOrder[i] = i;
-    gSongOrder[n] = 0x100;      /* "Random" */
-    gSongOrder[n + 1] = 0xFFFE; /* command panel (back / shop / ...) */
+    every = setting(info, "RETURN_EVERY", 0);
+    if (every < 1 || every >= n)
+        every = 0;
+    gReturnEvery = every;
+    extra = every ? (n - 1) / every : 0;
 
-    /* The shop lists every song plus the command panel, but not "Random". */
-    gShopOrder = fn_800845BC((n + 2) * sizeof(s32 *));
-    for (i = 0; i < n; i++)
-        gShopOrder[i] = &gSongOrder[i];
-    gShopOrder[n] = &gSongOrder[n + 1];
-    gShopOrder[n + 1] = NULL;
+    gSongOrder = fn_800845BC((u32)(n + extra + 2) * sizeof(s32));
+    w = 0;
+    for (i = 0; i < n; i++) {
+        if (every && i && i % every == 0)
+            gSongOrder[w++] = ORDER_COMMAND;
+        gSongOrder[w++] = i;
+    }
+    gSongOrder[w++] = ORDER_RANDOM;
+    gSongOrder[w++] = ORDER_COMMAND;
+    gWheelCount = w;
 
-    OSReport("songmod: %d SongInfo entries, %d regular songs\n", entries, n);
+    /* The shop lists everything on the wheel except "Random". */
+    gShopOrder = fn_800845BC((u32)w * sizeof(s32 *));
+    s = 0;
+    for (i = 0; i < w; i++)
+        if (gSongOrder[i] != ORDER_RANDOM)
+            gShopOrder[s++] = &gSongOrder[i];
+    gShopOrder[s] = NULL;
+
+    OSReport("songmod: %d SongInfo entries, %d regular songs, %d wheel panels\n", entries, n, w);
 }
 
 /* ---- stream paths --------------------------------------------------------- */

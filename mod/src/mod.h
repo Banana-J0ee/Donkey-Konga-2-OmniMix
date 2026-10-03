@@ -76,7 +76,12 @@ extern void OSReport(const char *fmt, ...);
  *   id  N+1       tutorial chart (SongInfo entry) / "random" (menu id)
  */
 extern s32 gNumSongs;
-extern s32 *gSongOrder;   /* song select order: N songs, 0x100 (random), 0xFFFE (command panel) */
-extern s32 **gShopOrder;  /* shop order: pointers into gSongOrder, NULL-terminated */
+/* Song select order: the songs (with an extra command panel after every
+ * gReturnEvery songs, if set), then 0x100 (random), then 0xFFFE (command
+ * panel). gWheelCount entries. */
+extern s32 *gSongOrder;
+extern s32 gWheelCount;
+extern s32 gReturnEvery;
+extern s32 **gShopOrder;  /* shop order: pointers to every gSongOrder entry but random, NULL-terminated */
 
 #endif

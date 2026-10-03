@@ -21,8 +21,11 @@ Commands:
         Songs whose title is already in the library are skipped.
 
     songtool.py build BASE_DISC LIBRARY OUT_DISC [--dol main.dol] [--iso out.iso] [--songlist FILE]
+                      [--return-every K]
         Make a new extracted-disc folder from the base disc with every song
-        in songlist.txt (or FILE), and optionally an ISO.
+        in songlist.txt (or FILE), and optionally an ISO. --return-every K puts
+        an extra return panel on the song wheel after every K songs (default 5
+        on discs with more than 32 songs, 0 = none).
 
     songtool.py list LIBRARY
 
@@ -43,6 +46,8 @@ CHART_FALLBACK = {"1e": ["1h", "1x"], "1x": ["1h", "1e"], "1h": ["1x", "1e", "c"
                   "2e": ["2h", "2x", "1e", "1h"], "2x": ["2h", "2e", "1x", "1h"], "2h": ["2x", "2e", "1h"],
                   "b": ["2h", "2x", "2e", "1h"], "4": ["2h", "2x", "2e", "1h"]}
 MAX_SONGS = 254
+RETAIL_SONGS = 32
+RETURN_EVERY_DEFAULT = 5
 SAVE_FILE_BLOCKS = 31  # 2 * 15 data blocks + 1 header block (see mod/src/mod.h)
 
 
@@ -69,13 +74,16 @@ def entry_get(entry, key, default=b""):
     return default
 
 
-def write_songinfo(entries):
+def write_songinfo(entries, return_every=0):
     out = [b"#SongInfo", b""]
     for i, e in enumerate(entries):
         out.append(b"#%d" % (i + 1))
         for k, v in e:
             out.append(k.encode("ascii") + b"=" + v)
         out.append(b"")
+    if return_every:
+        # read by the mod (mod/src/songs.c): extra "return" panel after every k songs
+        out += [b"#Song wheel", b"RETURN_EVERY=%d" % return_every, b""]
     return b"\r\n".join(out) + b"\r\n"
 
 
@@ -294,7 +302,10 @@ def cmd_build(a):
         for k in INFO_KEYS[1:]:
             e.append((k, info.get(k, b"")))
         entries.append(e)
-    open(os.path.join(out, "files", "Resource", "SongInfo.res"), "wb").write(write_songinfo(entries))
+    every = a.return_every
+    if every is None:
+        every = RETURN_EVERY_DEFAULT if n > RETAIL_SONGS else 0
+    open(os.path.join(out, "files", "Resource", "SongInfo.res"), "wb").write(write_songinfo(entries, every))
 
     # memory card messages quote the size of the save file
     res_dir = os.path.join(out, "files", "Resource")
@@ -308,7 +319,8 @@ def cmd_build(a):
 
     if a.dol:
         shutil.copyfile(a.dol, os.path.join(out, "sys", "main.dol"))
-    print(f"built {out}: {n} songs + ending + tutorial, {derived} charts derived")
+    print(f"built {out}: {n} songs + ending + tutorial, {derived} charts derived, "
+          + (f"return panel every {every} songs" if every else "no extra return panels"))
     if a.iso:
         import build_iso
         build_iso.build(out, a.iso)
@@ -327,6 +339,9 @@ def main():
     p.add_argument("base_disc"); p.add_argument("library"); p.add_argument("out_disc")
     p.add_argument("--dol"); p.add_argument("--iso")
     p.add_argument("--songlist", help="use this list instead of LIBRARY/songlist.txt")
+    p.add_argument("--return-every", type=int, metavar="K",
+                   help="put a return panel on the song wheel after every K songs (0 = none; "
+                        f"default {RETURN_EVERY_DEFAULT} when the disc has more than {RETAIL_SONGS} songs)")
     p.set_defaults(fn=cmd_build)
     p = sub.add_parser("list")
     p.add_argument("library")

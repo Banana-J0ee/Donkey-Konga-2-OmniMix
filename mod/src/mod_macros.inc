@@ -29,3 +29,20 @@
     LOAD_SONGS \tmp, \add
     cmplw \reg, \tmp
 .endm
+
+# reg = number of panels on the song wheel + add (songs, "return" panels,
+# Random and the final command panel; N + 2 when no extra panels are asked for).
+.macro LOAD_WHEEL reg, add=0
+    .if \reg == 0
+    .error "LOAD_WHEEL cannot target r0"
+    .endif
+    lis \reg, gWheelCount@ha
+    lwz \reg, gWheelCount@l(\reg)
+    .if \add
+    addi \reg, \reg, \add
+    .endif
+.endm
+.macro CMPW_WHEEL reg, add=0, tmp=r12
+    LOAD_WHEEL \tmp, \add
+    cmpw \reg, \tmp
+.endm
