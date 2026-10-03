@@ -29,7 +29,7 @@ from tools.project import (
 # Game versions
 DEFAULT_VERSION = 0
 VERSIONS = [
-    "GAMEID",  # 0
+    "GY2E01",  # 0
 ]
 
 parser = argparse.ArgumentParser()
@@ -247,7 +247,9 @@ cflags_rel = [
     "-sdata2 0",
 ]
 
-config.linker_version = "GC/1.3.2"
+# Provisional: game code uses the CodeWarrior 2.x prologue style (stwu before mflr).
+# Confirm 2.6 vs 2.7 by matching a first function, then update mw_comment_version in config.yml (10 for 2.6, 11 for 2.7).
+config.linker_version = "GC/2.6"
 
 
 # Helper function for Dolphin libraries
