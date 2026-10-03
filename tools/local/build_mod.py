@@ -42,10 +42,17 @@ for s in sorted(glob.glob(f"{asm_dir}/*.s")):
         continue
     assemble(s, o)
 extra = []
-if not a.no_patches:
+CC = [os.environ.get("CLANG", "clang"), "-target", "powerpc-unknown-eabi", "-mcpu=750", "-msoft-float", "-O2",
+      "-ffreestanding", "-fno-pic", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-common",
+      "-Wall", "-Wextra", "-Werror=implicit-function-declaration", "-I", "mod/src"]
+if not a.no_patches and a.patch_dir == "mod/patches":
     for s in sorted(glob.glob("mod/src/*.s")):
         o = f"{src_obj}/{os.path.basename(s)[:-2]}.o"
         subprocess.run(AS + ["-o", o, s], check=True)
+        extra.append(o)
+    for s in sorted(glob.glob("mod/src/*.c")):
+        o = f"{src_obj}/{os.path.basename(s)[:-2]}.o"
+        subprocess.run(CC + ["-c", s, "-o", o], check=True)
         extra.append(o)
 cmd = [sys.executable, "tools/local/gnu_link.py", "--version", V, "--obj-dir", obj_dir, "--mode", a.mode, "-o", out]
 if extra:

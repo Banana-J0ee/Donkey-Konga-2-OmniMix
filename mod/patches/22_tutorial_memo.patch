@@ -1,0 +1,48 @@
+# Tutorial: its chart is the SongInfo entry after the ending song (N + 1).
+@ 80028F10: li r4, 0x21
+    LOAD_SONGS r4, 1
+
+# fn_80029E04: Dixie's Memo unlock checks ("cleared every song on ..." etc.).
+# Loops over all songs and "all of them" thresholds were 32; the Challenge
+# "all songs" course threshold was 33.
+@ 80029EE4: cmpwi r26, 0x20
+    CMPW_SONGS r26
+@ 8002A0B8: cmplwi r0, 0x21
+    CMPLW_SONGS r0, 1
+@ 8002A0FC: cmplwi r0, 0x21
+    CMPLW_SONGS r0, 1
+@ 8002A17C: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A184: cmpwi r28, 0x20
+    CMPW_SONGS r28
+@ 8002A204: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A20C: cmpwi r28, 0x20
+    CMPW_SONGS r28
+@ 8002A28C: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A294: cmpwi r28, 0x20
+    CMPW_SONGS r28
+@ 8002A314: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A31C: cmpwi r28, 0x20
+    CMPW_SONGS r28
+@ 8002A39C: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A3A4: cmpwi r28, 0x20
+    CMPW_SONGS r28
+@ 8002A424: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A42C: cmpwi r28, 0x20
+    CMPW_SONGS r28
+# count of expert charts bought: read the flag through the paged accessor
+@ 8002A464+4: bl fn_8006AE18
+    mr r3, r26
+    bl fn_8003BCF4
+    clrlwi r0, r3, 24
+@ 8002A484: cmpwi r26, 0x20
+    CMPW_SONGS r26
+@ 8002A48C: cmpwi r25, 0x20
+    CMPW_SONGS r25
+@ 8002A588: cmpwi r25, 0x20
+    CMPW_SONGS r25

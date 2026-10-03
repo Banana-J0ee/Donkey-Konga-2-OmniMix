@@ -1,0 +1,350 @@
+/*
+ * Song list: count, ordering tables, stream paths and the menu helpers that
+ * replace fixed-size loops in the game.
+ */
+#include "mod.h"
+
+s32 gNumSongs = 32; /* retail value until SongInfo.res has been read */
+s32 *gSongOrder;
+s32 **gShopOrder;
+
+/* Retail order table, used until mod_InitSongs has run (it never should be:
+ * the menus are created long after the resources are loaded). */
+extern s32 lbl_800DF314[];
+
+static int str_eq(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+static int count_key(const ResBundle *b, const char *key)
+{
+    int i, n = 0;
+    for (i = 0; i < b->count; i++)
+        if (str_eq(b->keys[i], key))
+            n++;
+    return n;
+}
+
+/*
+ * Called once, when the resource manager has finished loading and parsing
+ * every file in Resource/ (hooked at the end of fn_8006AAC8).
+ */
+void mod_InitSongs(void)
+{
+    ResBundle *info = fn_8006ABD8(fn_8006AD58(), "SongInfo");
+    int entries, n, i;
+
+    if (gSongOrder != NULL || info == NULL)
+        return;
+
+    entries = count_key(info, "SONGNAME");
+    n = entries - 2; /* the last two entries are the ending song and the tutorial */
+    if (n < 1)
+        n = 1;
+    if (n > MAX_SONGS)
+        n = MAX_SONGS;
+    if (n > SAVE_PAGES * SONGS_PER_PAGE)
+        n = SAVE_PAGES * SONGS_PER_PAGE;
+    gNumSongs = n;
+
+    gSongOrder = fn_800845BC((n + 2) * sizeof(s32));
+    for (i = 0; i < n; i++)
+        gSongOrder[i] = i;
+    gSongOrder[n] = 0x100;      /* "Random" */
+    gSongOrder[n + 1] = 0xFFFE; /* command panel (back / shop / ...) */
+
+    /* The shop lists every song plus the command panel, but not "Random". */
+    gShopOrder = fn_800845BC((n + 2) * sizeof(s32 *));
+    for (i = 0; i < n; i++)
+        gShopOrder[i] = &gSongOrder[i];
+    gShopOrder[n] = &gSongOrder[n + 1];
+    gShopOrder[n + 1] = NULL;
+
+    OSReport("songmod: %d SongInfo entries, %d regular songs\n", entries, n);
+}
+
+/* ---- stream paths --------------------------------------------------------- */
+
+#define NUM_FIXED_STREAMS 20 /* stream/main/..., ids 0-19; song i is id 20 + i */
+extern char lbl_8014A190[][0x20]; /* retail path table, built at boot: 54 * 0x20 bytes */
+
+static char sStreamPath[8][0x20];
+static u32 sStreamPathNext;
+
+/*
+ * Path of a stream by id. Retail indexes a 54-entry table; ids past the
+ * fixed menu streams are song audio, "stream/score/NN.dsp" with NN = song
+ * index + 1, so the path is built on demand instead.
+ */
+const char *mod_StreamPath(int id)
+{
+    static const char prefix[] = "sim:stream/score/";
+    char *buf, *p;
+    const char *s;
+    int num, div, started;
+
+    if (id >= 0 && id < NUM_FIXED_STREAMS)
+        return lbl_8014A190[id];
+
+    buf = sStreamPath[sStreamPathNext++ & 7];
+    p = buf;
+    for (s = prefix; *s; s++)
+        *p++ = *s;
+
+    num = id - NUM_FIXED_STREAMS + 1;
+    if (id < 0 || num > 9999) {
+        /* not a song (the menus ask for nonsense ids such as "random" + 20);
+         * retail read a garbage path here and the open simply failed */
+        *p++ = '-';
+    } else {
+        if (num < 10)
+            *p++ = '0';
+        started = 0;
+        for (div = 1000; div > 0; div /= 10) {
+            int d = (num / div) % 10;
+            if (d || started || div == 1) {
+                *p++ = (char)('0' + d);
+                started = 1;
+            }
+        }
+    }
+    *p++ = '.';
+    *p++ = 'd';
+    *p++ = 's';
+    *p++ = 'p';
+    *p = 0;
+    return buf;
+}
+
+/* ---- small helpers used from patched code --------------------------------- */
+
+/* rand() % n */
+int mod_Rand(int n)
+{
+    if (n <= 0)
+        return 0;
+    return fn_800D8280() % n;
+}
+
+/*
+ * Challenge mode course list (replaces an unrolled 32-entry fill and
+ * shuffle): all regular songs in random order. Courses are 6, 12 or "all"
+ * (N + 1) songs long and the caller overwrites the last entry of the course
+ * with the ending song, so the list always has room for at least 12 entries;
+ * with fewer than 12 songs it simply repeats them.
+ */
+#define CHALLENGE_MIN_ENTRIES 12
+
+static int challenge_capacity(void)
+{
+    int cap = gNumSongs + 1;
+    return cap < CHALLENGE_MIN_ENTRIES ? CHALLENGE_MIN_ENTRIES : cap;
+}
+
+/* Size of the Challenge mode object (retail 0x20c) plus its song list. */
+u32 mod_ChallengeObjectSize(void)
+{
+    return 0x20c + (u32)challenge_capacity() * sizeof(s32);
+}
+
+void mod_ChallengeShuffle(s32 *list)
+{
+    int n = gNumSongs, cap = challenge_capacity(), i;
+    for (i = 0; i < cap; i++)
+        list[i] = i % n;
+    for (i = 0; i < n; i++) {
+        int j = fn_800D8280() % n;
+        s32 t = list[i];
+        list[i] = list[j];
+        list[j] = t;
+    }
+    if (n < cap) /* repeat the shuffled order rather than the natural one */
+        for (i = n; i < cap; i++)
+            list[i] = list[i % n];
+}
+
+/*
+ * Song select: collect the songs whose panels are enabled, for the "Random"
+ * panel to pick from (replaces a loop unrolled for 34 panels).
+ */
+void mod_BuildVisibleSongs(u8 *list)
+{
+    int count = *(s32 *)(list + 0x114);
+    u8 **panels = *(u8 ***)(list + 0x10c);
+    s32 *out = *(s32 **)(list + 0x178);
+    s32 *num = (s32 *)(list + 0x174);
+    const s32 *order = gSongOrder ? gSongOrder : lbl_800DF314;
+    int i;
+
+    for (i = 0; i < count; i++) {
+        s32 song = order[i];
+        if (song < 0x100 && (*(u32 *)(panels[i] + 0x10c) >> 31) == 1)
+            out[(*num)++] = song;
+    }
+}
+
+/* ---- song wheel ----------------------------------------------------------- */
+
+/*
+ * The song list is drawn as a wheel with the panels spread evenly over a full
+ * turn. Retail has 34 panels; with many more they would overlap, so the
+ * layout code is given stretched angles: neighbours keep the retail spacing
+ * and panels more than half a (retail) turn away are parked at the back.
+ */
+#define WHEEL_RETAIL_PANELS 34
+static s32 *sWheelAngles;
+static s32 sWheelCapacity;
+s32 *gWheelCur; /* angle table the layout code reads during the current update */
+
+static s32 *wheel_angles(u8 *list)
+{
+    int count = *(s32 *)(list + 0x114);
+    s32 *angles = *(s32 **)(list + 0x110);
+    int i;
+
+    if (count <= WHEEL_RETAIL_PANELS)
+        return angles;
+
+    if (count > sWheelCapacity) {
+        sWheelAngles = fn_800845BC((u32)count * sizeof(s32));
+        sWheelCapacity = count;
+    }
+    for (i = 0; i < count; i++) {
+        s32 a = angles[i] & 0xFFFF;
+        if (a >= 0x8000)
+            a -= 0x10000; /* signed distance from the front of the wheel */
+        a = a * count / WHEEL_RETAIL_PANELS;
+        if (a > 0x7FFF || a < -0x7FFF)
+            a = 0x8000;
+        sWheelAngles[i] = a & 0xFFFF;
+    }
+    return sWheelAngles;
+}
+
+/*
+ * Called after the game has spread the panels over the wheel. Its integer
+ * spacing leaves a slightly wider gap between the last and the first panel;
+ * that is invisible at retail size but would be magnified by the stretch
+ * above, so larger wheels are spaced exactly.
+ */
+void mod_WheelSpread(u8 *list)
+{
+    int count = *(s32 *)(list + 0x114);
+    s32 *angles = *(s32 **)(list + 0x110);
+    int i;
+    if (count <= WHEEL_RETAIL_PANELS)
+        return;
+    for (i = 0; i < count; i++)
+        angles[i] = (s32)(((u32)i << 16) / (u32)count);
+}
+
+/* Called at the top of the wheel layout function (fn_80042C60). */
+void mod_WheelPrepare(u8 *list)
+{
+    gWheelCur = wheel_angles(list);
+}
+
+/* Rotation speed in angle units per frame; retail uses 0x80 for 34 panels. */
+int mod_WheelSpeed(int count)
+{
+    int speed = 0x80;
+    if (count > WHEEL_RETAIL_PANELS) {
+        speed = 0x80 * WHEEL_RETAIL_PANELS / count;
+        if (speed < 1)
+            speed = 1;
+    }
+    return speed;
+}
+
+/* ---- play count ranking screen -------------------------------------------- */
+
+extern int fn_8003BDD4(int mode, int song); /* play count of a song in a mode */
+
+typedef struct StatEntry {
+    s32 song;
+    s32 count;
+    s32 percent;
+    const char *name;
+    const char *ruby;
+} StatEntry;
+
+#define STAT_MODES 6
+#define STAT_ROWS 32 /* rows the screen draws per mode */
+
+/*
+ * Replaces fn_8003E960, which filled a fixed 6 x 32 table with the play
+ * count of every song and sorted it. The screen still shows 32 rows per
+ * mode, so with more songs it now shows the 32 most played ones.
+ */
+void fn_8003E960(u8 *self)
+{
+    StatEntry *table = *(StatEntry **)(self + 0x120);
+    s32 *totals = *(s32 **)(self + 0x124);
+    ResBundle *info = fn_8006ABD8(fn_8006AD58(), "SongInfo");
+    int n = gNumSongs;
+    int mode, i, j;
+    /* scratch: count per song, and the order after sorting */
+    s32 *counts = fn_800845BC((u32)n * 2 * sizeof(s32));
+    s32 *order = counts + n;
+
+    for (mode = 0; mode < STAT_MODES; mode++) {
+        StatEntry *rows = table + mode * STAT_ROWS;
+        s32 total = 0, sum = 0, rem;
+
+        for (i = 0; i < n; i++) {
+            counts[i] = fn_8003BDD4(mode, i);
+            total += counts[i];
+            order[i] = i;
+        }
+        totals[mode] = total;
+
+        /* most played first; ties keep the lower song number first */
+        for (i = 1; i < n; i++) {
+            s32 s = order[i];
+            for (j = i; j > 0 && counts[order[j - 1]] < counts[s]; j--)
+                order[j] = order[j - 1];
+            order[j] = s;
+        }
+
+        for (i = 0; i < STAT_ROWS; i++) {
+            StatEntry *e = &rows[i];
+            if (i < n) {
+                s32 s = order[i];
+                e->song = s;
+                e->count = counts[s];
+                e->percent = total < 1 ? 0 : counts[s] * 100 / total;
+                e->name = fn_8006A700(info, "SONGNAME", s);
+                e->ruby = fn_8006A700(info, "RUBY", s);
+            } else {
+                e->song = i;
+                e->count = 0;
+                e->percent = 0;
+                e->name = "";
+                e->ruby = "";
+            }
+        }
+
+        /* Rounding: hand the missing points to the top rows so the column adds
+         * up to 100, as retail does. */
+        if (total >= 1) {
+            for (i = 0; i < n; i++)
+                sum += counts[i] * 100 / total;
+            rem = 100 - sum;
+            for (i = 0; i < rem && i < STAT_ROWS && i < n; i++)
+                rows[i].percent++;
+        }
+    }
+
+    fn_80084694(counts);
+
+    /* tail of the retail function: scroll position and state */
+    *(u32 *)(self + 0x130) = 0x44998000; /* 1228.0f */
+    *(s32 *)(self + 0x108) = 0;
+    *(u32 *)(self + 0x10c) |= 1;
+    *(s32 *)(self + 0x104) = 3;
+}

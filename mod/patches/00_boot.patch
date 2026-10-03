@@ -1,0 +1,6 @@
+# Count the songs once every resource file has been loaded and parsed.
+# fn_8006AAC8 is the resource manager's "are we loaded yet" poll; this is the
+# point where it first answers yes.
+@ 8006ABB4: li r0, 0x1
+    bl mod_InitSongs
+    li r0, 0x1

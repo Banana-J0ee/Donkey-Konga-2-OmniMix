@@ -1,0 +1,111 @@
+# Freestyle ("Adlib") mode. Its music menu uses ids
+#   0 .. N-1 regular songs, N ending song (if unlocked), N+1 random,
+#   N+2 and N+3 two non-song entries
+# where retail has N = 32 baked in.
+
+# --- mode object: default music id ("none" = N+3)
+@ 80005840: li r6, 0x23
+    LOAD_SONGS r6, 3
+
+# --- menu object: the id list was a 36-entry array inside the 0x360-byte
+# object at 0x27c. It now lives after the object, which is allocated larger.
+@ 80005AC0: li r3, 0x360
+    LOAD_SONGS r3, 4
+    slwi r3, r3, 2
+    addi r3, r3, 0x360
+@ 80005B28: lwz r0, 0x27c(r4)
+    lwz r0, 0x360(r4)
+@ 80006610: lwz r0, 0x27c(r3)
+    lwz r0, 0x360(r3)
+@ 80006634: lwz r0, 0x27c(r3)
+    lwz r0, 0x360(r3)
+@ 80008E34: lwz r5, 0x27c(r3)
+    lwz r5, 0x360(r3)
+
+# --- fn_80006580: "is the selected music the N+2 entry"
+@ 800066C0: cmpwi r0, 0x22
+    CMPW_SONGS r0, 2
+@ 800068EC: cmpwi r0, 0x22
+    CMPW_SONGS r0, 2
+
+# --- fn_800076A8: start the selected music
+@ 800076CC: cmpwi r3, 0x20
+    CMPW_SONGS r3
+@ 80007708: cmpwi r3, 0x21
+    CMPW_SONGS r3, 1
+# random pick when the ending song is unlocked: rand() % (N + 1)
+@ 80007728+8: lis r4, 0x3e10
+    LOAD_SONGS r4, 1
+    divw r0, r3, r4
+    mullw r0, r0, r4
+    subf r30, r0, r3
+# random pick otherwise: rand() % N
+@ 80007750+5: slwi r0, r3, 27
+    LOAD_SONGS r4
+    divw r0, r3, r4
+    mullw r0, r0, r4
+    subf r30, r0, r3
+@ 800077A0: cmpwi r3, 0x23
+    CMPW_SONGS r3, 3
+@ 800077C4: cmpwi r3, 0x22
+    CMPW_SONGS r3, 2
+
+# --- fn_80007804: same, second play path
+@ 80007824: cmpwi r3, 0x20
+    CMPW_SONGS r3
+@ 80007860: cmpwi r3, 0x21
+    CMPW_SONGS r3, 1
+@ 8000786C+6: slwi r0, r3, 27
+    LOAD_SONGS r4
+    divw r0, r3, r4
+    mullw r0, r0, r4
+    subf r3, r0, r3
+    li r4, lbl_801BC7A0@sda21
+@ 800078B4: cmpwi r3, 0x23
+    CMPW_SONGS r3, 3
+@ 800078D8: cmpwi r3, 0x22
+    CMPW_SONGS r3, 2
+
+# --- fn_800081D8: build the music menu list
+@ 80008280: cmpwi r26, 0x20
+    CMPW_SONGS r26
+@ 80008288: addi r0, r25, 0x27c
+    addi r0, r25, 0x360
+@ 800082B4: addi r0, r25, 0x27c
+    addi r0, r25, 0x360
+@ 800082C8: cmpwi r26, 0x21
+    CMPW_SONGS r26, 1
+@ 800082D0: addi r0, r25, 0x27c
+    addi r0, r25, 0x360
+@ 800082E4: cmpwi r26, 0x22
+    CMPW_SONGS r26, 2
+@ 80008300: addi r0, r25, 0x27c
+    addi r0, r25, 0x360
+@ 80008314: cmpwi r26, 0x23
+    CMPW_SONGS r26, 3
+@ 8000831C: addi r0, r25, 0x27c
+    addi r0, r25, 0x360
+@ 80008330: cmpwi r26, 0x24
+    CMPW_SONGS r26, 4
+
+# --- fn_80008D14: menu text for the selected music
+@ 80008E38: cmpwi r5, 0x20
+    CMPW_SONGS r5
+@ 80008E54: cmpwi r5, 0x21
+    CMPW_SONGS r5, 1
+@ 80008E74: cmpwi r5, 0x22
+    CMPW_SONGS r5, 2
+@ 80008E94: cmpwi r5, 0x23
+    CMPW_SONGS r5, 3
+
+# --- fn_800095A0: title plate text
+@ 8000964C: cmpwi r5, 0x20
+    CMPW_SONGS r5
+@ 80009668: cmpwi r5, 0x21
+    CMPW_SONGS r5, 1
+@ 80009690: cmpwi r5, 0x22
+    CMPW_SONGS r5, 2
+@ 800096B0: cmpwi r5, 0x23
+    CMPW_SONGS r5, 3
+@ 800096D0: cmpwi r0, 0x21
+    CMPW_SONGS r0, 1

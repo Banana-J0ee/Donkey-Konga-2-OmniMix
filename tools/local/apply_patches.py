@@ -22,6 +22,8 @@ address in the game changes (see gnu_link.py --mode fixed).
 """
 import os, re, sys, glob
 
+renames = {}  # function name -> new name for its definition (references keep the old name)
+
 def parse_patches(paths):
     patches = {}  # addr -> (count, expected, lines, source)
     for p in paths:
@@ -29,6 +31,13 @@ def parse_patches(paths):
         for n, raw in enumerate(open(p, encoding="utf-8"), 1):
             line = raw.rstrip("\n")
             s = line.strip()
+            if s.startswith("@rename"):
+                parts = s.split()
+                if len(parts) != 3:
+                    sys.exit(f"{p}:{n}: usage: @rename OLD_FUNCTION NEW_NAME")
+                renames[parts[1]] = parts[2]
+                cur = None
+                continue
             if s.startswith("@"):
                 m = re.match(r"@\s*([0-9A-Fa-f]{8})(?:\+(\d+))?\s*:\s*(.*)$", s)
                 if not m:
@@ -58,11 +67,59 @@ def main():
             sym_size[m.group(1)] = int(m.group(2), 16)
     os.makedirs(out, exist_ok=True)
     ins_re = re.compile(r"^/\* ([0-9A-F]{8}) [0-9A-F]{8}  (?:[0-9A-F]{2} ){4}\*/\t(.*)$")
+
+    # dtk writes jump-table entries (and any other pointer into the middle of a
+    # function) as `function+0xOFFSET`. That offset goes stale as soon as a
+    # patch changes the size of the code before it, so for every patched
+    # function such references are turned into real labels.
+    files = sorted(glob.glob(os.path.join(src, "*.s")))
+    fn_of_addr = {}
+    fn_start = {}
+    for path in files:
+        cur = None
+        for l in open(path, encoding="utf-8", errors="surrogateescape"):
+            m = re.match(r"\.fn (\S+), ", l)
+            if m:
+                cur = m.group(1)
+                continue
+            if l.startswith(".endfn"):
+                cur = None
+                continue
+            if cur:
+                m = ins_re.match(l.rstrip("\n"))
+                if m:
+                    fn_of_addr[m.group(1)] = cur
+                    fn_start.setdefault(cur, int(m.group(1), 16))
+    patched_fns = set()
+    for addr in patches:
+        if addr not in fn_of_addr:
+            sys.exit(f"{patches[addr][3]}: address {addr} is not an instruction in any function")
+        patched_fns.add(fn_of_addr[addr])
+    ref_re = re.compile(r"\b([A-Za-z_][A-Za-z_0-9]*)\+0x([0-9A-Fa-f]+)\b")
+    mid_labels = {}  # absolute address (hex string) -> label name
+    for path in files:
+        for l in open(path, encoding="utf-8", errors="surrogateescape"):
+            for name, off in ref_re.findall(l):
+                if name in patched_fns:
+                    a = "%08X" % (fn_start[name] + int(off, 16))
+                    mid_labels[a] = "mid_" + a
+
+    def fix_refs(line):
+        def sub(m):
+            name, off = m.group(1), m.group(2)
+            if name in patched_fns:
+                return mid_labels["%08X" % (fn_start[name] + int(off, 16))]
+            return m.group(0)
+        return ref_re.sub(sub, line)
+    placed = set()
     used = set()
     moved = []
-    for path in sorted(glob.glob(os.path.join(src, "*.s"))):
+    renamed = set()
+    for path in files:
         dst = os.path.join(out, os.path.basename(path))
         lines = open(path, encoding="utf-8", errors="surrogateescape").read().split("\n")
+        if mid_labels:
+            lines = [fix_refs(l) if "+0x" in l else l for l in lines]
         # Which functions in this file are touched?
         touched = False
         res = []
@@ -73,6 +130,20 @@ def main():
             if not m:
                 res.append(l); i += 1; continue
             name, vis = m.group(1), m.group(2)
+            if name in renames:
+                # Rename only the definition: every existing reference now binds to
+                # whatever the mod defines under the original name.
+                j = i + 1
+                while not lines[j].startswith(".endfn"):
+                    j += 1
+                new = renames[name]
+                res.append(f".fn {new}, global")
+                res.extend(lines[i + 1:j])
+                res.append(f".endfn {new}")
+                renamed.add(name)
+                touched = True
+                i = j + 1
+                continue
             j = i + 1
             while not lines[j].startswith(".endfn"):
                 j += 1
@@ -84,8 +155,15 @@ def main():
                     n_ins += 1
                 if skip:
                     if mi:
+                        if mi.group(1) in mid_labels:
+                            sys.exit(f"{mid_labels[mi.group(1)]}: a jump-table target lies inside a replaced range")
                         skip -= 1
                         continue
+                if mi and mi.group(1) in mid_labels:
+                    lab = mid_labels[mi.group(1)]
+                    new_body.append(f".global {lab}")
+                    new_body.append(f"{lab}:")
+                    placed.add(mi.group(1))
                 if mi and mi.group(1) in patches:
                     cnt, expected, repl, where = patches[mi.group(1)]
                     actual = " ".join(mi.group(2).split())
@@ -118,6 +196,12 @@ def main():
             else:
                 res.append(l); res.extend(new_body); res.append(lines[j])
             i = j + 1
+        if touched:
+            # make the mod's macros available to patched code
+            for k, l in enumerate(res):
+                if l.startswith('.include "macros.inc"'):
+                    res.insert(k + 1, '.include "mod_macros.inc"')
+                    break
         text = "\n".join(res) if touched else "\n".join(lines)
         # Only rewrite files whose content changed, so unchanged objects are not reassembled
         # and changed ones always get a fresh timestamp.
@@ -126,6 +210,12 @@ def main():
     missing = sorted(set(patches) - used)
     if missing:
         sys.exit("patch addresses not found in any function: " + ", ".join(missing))
-    print(f"applied {len(used)} patches" + (f", relocated {len(moved)} functions" if relocate else ""))
+    missing = sorted(set(mid_labels) - placed)
+    if missing:
+        sys.exit("mid-function labels not placed: " + ", ".join(missing))
+    missing = sorted(set(renames) - renamed)
+    if missing:
+        sys.exit("@rename functions not found: " + ", ".join(missing))
+    print(f"applied {len(used)} patches, {len(renamed)} renames, {len(mid_labels)} jump-table labels" + (f", relocated {len(moved)} functions" if relocate else ""))
 
 main()

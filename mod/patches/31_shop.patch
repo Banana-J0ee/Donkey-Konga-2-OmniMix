@@ -1,0 +1,52 @@
+# Shop (buy expert charts). Retail uses a 33-entry table of pointers into the
+# order table (every song, then the command panel). The mod builds it at boot
+# (gShopOrder, N + 1 entries).
+
+# fn_80049490 (constructor): panel count
+@ 80049498: li r7, 0x21
+    LOAD_SONGS r7, 1
+
+# fn_80049530: build the wheel
+@ 80049570: lis r4, lbl_800EA248@ha
+    lis r4, gShopOrder@ha
+@ 80049574: addi r26, r4, lbl_800EA248@l
+    lwz r26, gShopOrder@l(r4)
+@ 800495C8: stw r0, 0x144(r31)
+    lwz r3, 0x114(r31)
+    bl mod_WheelSpeed
+    stw r3, 0x144(r31)
+@ 800498C0: cmpwi r25, 0x21
+    CMPW_SONGS r25, 1
+@ 800498D8: bl fn_8004A174
+    bl fn_8004A174
+    mr r3, r31
+    bl mod_WheelSpread
+@ 8004992C: cmpwi r18, 0x21
+    CMPW_SONGS r18, 1
+@ 80049978: cmpwi r17, 0x21
+    CMPW_SONGS r17, 1
+
+# fn_80049AA8
+@ 80049ADC: lis r3, lbl_800EA248@ha
+    lis r3, gShopOrder@ha
+@ 80049AE0: addi r3, r3, lbl_800EA248@l
+    lwz r3, gShopOrder@l(r3)
+@ 80049C78: lis r3, lbl_800EA248@ha
+    lis r3, gShopOrder@ha
+@ 80049C7C: addi r3, r3, lbl_800EA248@l
+    lwz r3, gShopOrder@l(r3)
+# After a purchase the shop position is carried over to the song wheel, which
+# has one more entry ("Random") before the command panel. Retail: position 14.
+@ 80049C94: cmpwi r3, 0xe
+    CMPW_SONGS r3
+
+# fn_80049EF4
+@ 80049F0C: lis r3, lbl_800EA248@ha
+    lis r3, gShopOrder@ha
+@ 80049F14: addi r3, r3, lbl_800EA248@l
+    lwz r3, gShopOrder@l(r3)
+# fn_80049F68
+@ 80049FA4: lis r3, lbl_800EA248@ha
+    lis r3, gShopOrder@ha
+@ 80049FA8: addi r3, r3, lbl_800EA248@l
+    lwz r3, gShopOrder@l(r3)

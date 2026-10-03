@@ -1,0 +1,27 @@
+# Song audio streams: build "stream/score/NN.dsp" from the stream id instead of
+# indexing the fixed 54-entry path table.
+
+# fn_8006F258 (play stream, variant A). r29 = stream id, r28 = slot,
+# r3 = start offset in samples (kept in r29 afterwards, as in retail).
+@ 8006F300+9: lis r4, lbl_8014A190@ha
+    add r5, r31, r0
+    stw r29, 0xed8(r5)
+    mr r0, r29
+    mr r29, r3
+    mr r3, r0
+    bl mod_StreamPath
+    mr r4, r3
+    mr r3, r28
+    li r5, 0x0
+
+# fn_8006F75C (play stream, variant B): same code shape.
+@ 8006F8F8+9: lis r4, lbl_8014A190@ha
+    add r5, r31, r0
+    stw r29, 0xed8(r5)
+    mr r0, r29
+    mr r29, r3
+    mr r3, r0
+    bl mod_StreamPath
+    mr r4, r3
+    mr r3, r28
+    li r5, 0x0

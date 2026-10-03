@@ -1,0 +1,32 @@
+# Challenge mode: courses of 6, 12 or "all" songs. The song order was a
+# 33-entry array at 0x128 inside the 0x20c-byte mode object; it now lives
+# after the object, which is allocated larger.
+
+# fn_80067F38 (mode factory): allocation size
+@ 80068164: li r3, 0x20c
+    bl mod_ChallengeObjectSize
+
+# fn_8000F3A8 (constructor): the "all songs" course is N + 1 songs long
+@ 8000F3DC: li r5, 0x21
+    LOAD_SONGS r5, 1
+@ 8000F494: li r0, 0x21
+    LOAD_SONGS_R0 1
+# fill 0..N-1 and shuffle (was unrolled for 32 entries)
+@ 8000F49C+73: li r0, 0x2
+    addi r3, r31, 0x20c
+    bl mod_ChallengeShuffle
+# every course ends with the ending song (id N)
+@ 8000F5C4: li r5, 0x20
+    LOAD_SONGS r5
+@ 8000F5D4: stw r5, 0x124(r4)
+    stw r5, 0x208(r4)
+
+# readers of the song order
+@ 8000FDB8: lwz r4, 0x128(r4)
+    lwz r4, 0x20c(r4)
+@ 8000FE44: lwz r4, 0x128(r4)
+    lwz r4, 0x20c(r4)
+@ 8001066C: lwz r4, 0x128(r4)
+    lwz r4, 0x20c(r4)
+@ 800112F0: lwz r4, 0x128(r4)
+    lwz r4, 0x20c(r4)

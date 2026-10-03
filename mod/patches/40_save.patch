@@ -1,0 +1,32 @@
+# Save data (see mod/src/save.c for the scheme).
+
+# fn_8006AE18 (save file singleton setup): more data blocks, own file name.
+@ 8006AE68: li r0, 0x2
+    li r0, 15
+@ 8006AE6C: lis r3, lbl_800EE9B0@ha
+    lis r3, gSaveTitle@ha
+@ 8006AE70: addi r4, r3, lbl_800EE9B0@l
+    addi r4, r3, gSaveTitle@l
+
+# Per-song accessors of the save class: retail bodies stay where they are
+# under a new name; save.c defines paging wrappers under the retail names.
+@rename fn_8006C19C orig_fn_8006C19C
+@rename fn_8006C320 orig_fn_8006C320
+@rename fn_8006C510 orig_fn_8006C510
+@rename fn_8006C790 orig_fn_8006C790
+@rename fn_8006C6A0 orig_fn_8006C6A0
+@rename fn_8006C6CC orig_fn_8006C6CC
+@rename fn_8006CB20 orig_fn_8006CB20
+@rename fn_8006D29C orig_fn_8006D29C
+@rename fn_8006D60C orig_fn_8006D60C
+@rename fn_8006D650 orig_fn_8006D650
+
+# Whole-block operations, wrapped to run once per page.
+@rename fn_8006B0E4 orig_fn_8006B0E4
+@rename fn_8006BF90 orig_fn_8006BF90
+
+# Expert-chart purchase flags: reimplemented in save.c.
+@rename fn_8003BCF4 orig_fn_8003BCF4
+@rename fn_8003BD38 orig_fn_8003BD38
+@rename fn_8003BD84 orig_fn_8003BD84
+@rename fn_8003BC40 orig_fn_8003BC40

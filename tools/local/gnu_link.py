@@ -155,7 +155,7 @@ script += [
     "    _db_stack_end = _stack_addr;",
     "    __ArenaLo = (_db_stack_addr + 0x1f) & ~0x1f;",
     "    __ArenaHi = 0x81700000;",
-    "    /DISCARD/ : { *(.comment) *(.note.split) *(.note.*) *(.gnu.attributes) *(.PPC.EMB.apuinfo) }",
+    "    /DISCARD/ : { *(.comment) *(.note.split) *(.note.*) *(.gnu.attributes) *(.PPC.EMB.apuinfo) *(.llvm_addrsig) *(.eh_frame) }",
     "}",
 ]
 ld_path = os.path.splitext(out)[0] + ".ld"
