@@ -1,0 +1,22 @@
+# Layout test only: pads the chart loader with 16 no-ops.
+# In --mode shift this moves every later address by 0x40 (code and data);
+# in --mode fixed it relocates the function to .modtext instead.
+# If the game still boots and loads a chart, relinking is sound.
+@ 8002408C: stw r30, 0x0(r3)
+    stw r30, 0x0(r3)
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop
+    nop

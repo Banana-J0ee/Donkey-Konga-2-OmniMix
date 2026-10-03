@@ -1,0 +1,115 @@
+function	address	instruction	status	note
+fn_80005800	80005840	li r6, 0x23	to review	
+fn_80006580	800066C0	cmpwi r0, 0x22	to review	
+fn_80006580	800068EC	cmpwi r0, 0x22	to review	
+fn_800076A8	800076CC	cmpwi r3, 0x20	read	Adlib: song id -> stream id; 33=random, 34/35=special entries
+fn_800076A8	80007708	cmpwi r3, 0x21	read	Adlib: song id -> stream id; 33=random, 34/35=special entries
+fn_800076A8	80007740	mulli r0, r0, 0x21	read	Adlib: song id -> stream id; 33=random, 34/35=special entries
+fn_800076A8	800077A0	cmpwi r3, 0x23	read	Adlib: song id -> stream id; 33=random, 34/35=special entries
+fn_800076A8	800077C4	cmpwi r3, 0x22	read	Adlib: song id -> stream id; 33=random, 34/35=special entries
+fn_80007804	80007824	cmpwi r3, 0x20	read	Adlib: same as above (second play path)
+fn_80007804	80007860	cmpwi r3, 0x21	read	Adlib: same as above (second play path)
+fn_80007804	800078B4	cmpwi r3, 0x23	read	Adlib: same as above (second play path)
+fn_80007804	800078D8	cmpwi r3, 0x22	read	Adlib: same as above (second play path)
+fn_800081D8	80008280	cmpwi r26, 0x20	read	Adlib: builds the selectable list for ids 0..35 into a 36-entry array inside the mode object
+fn_800081D8	800082C8	cmpwi r26, 0x21	read	Adlib: builds the selectable list for ids 0..35 into a 36-entry array inside the mode object
+fn_800081D8	800082E4	cmpwi r26, 0x22	read	Adlib: builds the selectable list for ids 0..35 into a 36-entry array inside the mode object
+fn_800081D8	80008314	cmpwi r26, 0x23	read	Adlib: builds the selectable list for ids 0..35 into a 36-entry array inside the mode object
+fn_800081D8	80008330	cmpwi r26, 0x24	read	Adlib: builds the selectable list for ids 0..35 into a 36-entry array inside the mode object
+fn_800081D8	80008458	cmpwi r24, 0x24	read	Adlib: builds the selectable list for ids 0..35 into a 36-entry array inside the mode object
+fn_80008D14	80008E38	cmpwi r5, 0x20	to review	
+fn_80008D14	80008E54	cmpwi r5, 0x21	to review	
+fn_80008D14	80008E74	cmpwi r5, 0x22	to review	
+fn_80008D14	80008E94	cmpwi r5, 0x23	to review	
+fn_80008D14	80008F6C	cmpwi r5, 0x24	to review	
+fn_800095A0	8000964C	cmpwi r5, 0x20	to review	
+fn_800095A0	80009668	cmpwi r5, 0x21	to review	
+fn_800095A0	80009690	cmpwi r5, 0x22	to review	
+fn_800095A0	800096B0	cmpwi r5, 0x23	to review	
+fn_800095A0	800096D0	cmpwi r0, 0x21	to review	
+fn_8000F3A8	8000F3DC	li r5, 0x21	to review	
+fn_8000F3A8	8000F494	li r0, 0x21	to review	
+fn_8000F3A8	8000F5A4	cmpwi r25, 0x20	to review	
+fn_8000F3A8	8000F5C4	li r5, 0x20	to review	
+fn_8002155C	80021754	mulli r0, r4, 0x24	to review	
+fn_8002155C	800217EC	mulli r0, r4, 0x24	to review	
+fn_80023098	800230EC	cmpwi r0, 0x22	to review	
+fn_80023098	800230F4	li r0, 0x22	to review	
+fn_800241B8	800241EC	li r3, 0x24	to review	
+fn_800241B8	800243D4	li r3, 0x20	to review	
+fn_80028EE0	80028F10	li r4, 0x21	read	Tutorial: loads SongInfo entry 33 (the tutorial chart)
+fn_80029E04	80029EE4	cmpwi r26, 0x20	to review	
+fn_80029E04	8002A0B8	cmplwi r0, 0x21	to review	
+fn_80029E04	8002A0FC	cmplwi r0, 0x21	to review	
+fn_80029E04	8002A17C	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A184	cmpwi r28, 0x20	to review	
+fn_80029E04	8002A204	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A20C	cmpwi r28, 0x20	to review	
+fn_80029E04	8002A28C	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A294	cmpwi r28, 0x20	to review	
+fn_80029E04	8002A314	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A31C	cmpwi r28, 0x20	to review	
+fn_80029E04	8002A39C	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A3A4	cmpwi r28, 0x20	to review	
+fn_80029E04	8002A424	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A42C	cmpwi r28, 0x20	to review	
+fn_80029E04	8002A484	cmpwi r26, 0x20	to review	
+fn_80029E04	8002A48C	cmpwi r25, 0x20	to review	
+fn_80029E04	8002A588	cmpwi r25, 0x20	to review	
+fn_8003BA3C	8003BA64	li r8, 0x23	to review	
+fn_8003BA3C	8003BB4C	cmpwi r29, 0x24	to review	
+fn_8003C030	8003C04C	cmpwi r31, 0x23	to review	
+fn_8003C0B0	8003C0CC	cmpwi r31, 0x23	to review	
+fn_8003CE68	8003D038	cmpwi r22, 0x22	to review	
+fn_8003CE68	8003D040	cmpwi r21, 0x20	to review	
+fn_8003E960	8003E9FC	li r0, 0x22	to review	
+fn_8003E960	8003EA74	cmpwi r26, 0x20	to review	
+fn_8003E960	8003EAC0	cmpwi r6, 0x20	to review	
+fn_80041B2C	80041C3C	mulli r0, r0, 0x22	to review	
+fn_800424EC	800425D4	li r27, 0x22	to review	
+fn_800424EC	80042884	cmpwi r25, 0x22	to review	
+fn_800424EC	800428E0	cmpwi r16, 0x22	to review	
+fn_800424EC	80042960	cmpwi r18, 0x22	to review	
+fn_800424EC	80042A24	cmpwi r20, 0x22	to review	
+fn_80043774	800437B8	cmpwi r29, 0x22	to review	
+fn_80049490	80049498	li r7, 0x21	to review	
+fn_80049530	800498C0	cmpwi r25, 0x21	to review	
+fn_80049530	8004992C	cmpwi r18, 0x21	to review	
+fn_80049530	80049978	cmpwi r17, 0x21	to review	
+fn_8004A62C	8004A650	cmpwi r0, 0x21	to review	
+fn_8004DA5C	8004DA84	cmpwi r28, 0x21	to review	
+fn_8004EE34	8004EF00	li r7, 0x22	to review	
+fn_8004EE34	8004EF8C	li r7, 0x22	to review	
+fn_8004EE34	8004EFEC	li r7, 0x22	to review	
+fn_80050030	800500A0	cmpwi r0, 0x24	to review	
+fn_800519E8	80051A18	cmpwi r4, 0x24	to review	
+fn_80051C04	80051D10	cmpwi r5, 0x24	to review	
+fn_80051C04	80051D74	li r5, 0x24	to review	
+fn_80052558	8005256C	li r4, 0x22	to review	
+fn_800526B4	80052768	li r4, 0x23	to review	
+fn_80052888	8005289C	li r4, 0x22	to review	
+fn_80052AD4	80052AE8	li r4, 0x22	to review	
+fn_80055A88	80055B78	cmpwi r28, 0x21	to review	
+fn_80055A88	80055C4C	cmpwi r29, 0x21	to review	
+fn_80057008	8005706C	li r4, 0x22	to review	
+fn_80068C84	80068CEC	cmpwi r0, 0x23	to review	
+fn_80068C84	80068D28	cmpwi r0, 0x23	to review	
+fn_8006B0E4	8006B2E4	cmpwi r14, 0x20	read	Save data: initialises per-song score tables for 32 songs
+fn_8006B0E4	8006B624	cmpwi r7, 0x20	read	Save data: initialises per-song score tables for 32 songs
+fn_8006D79C	8006D7A4	mulli r4, r4, 0x24	to review	
+fn_8006D7C0	8006D7C8	mulli r4, r4, 0x24	to review	
+fn_8006D7E4	8006D7EC	mulli r4, r4, 0x24	to review	
+fn_8006D850	8006D858	mulli r3, r0, 0x24	to review	
+fn_8006DA74	8006DADC	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DAF8	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DB14	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DB34	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DB50	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DB6C	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DB9C	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DBB8	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DBD4	mulli r0, r0, 0x24	to review	
+fn_8006DA74	8006DC00	mulli r3, r3, 0x24	to review	
+fn_8006DA74	8006DC18	mulli r3, r3, 0x24	to review	
+fn_8006DA74	8006DC30	mulli r3, r3, 0x24	to review	
+fn_8006E7F4	8006E8C4	cmpwi r31, 0x36	read	Sound: builds the 54 stream paths (20 menu + 34 song) from a fixed name table

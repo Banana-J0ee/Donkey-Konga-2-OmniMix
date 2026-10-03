@@ -22,6 +22,19 @@ This repository contains no game assets or code from the original disc. You need
 The first run downloads the toolchain, splits the DOL, relinks it and checks the result against
 `config/GY2E01/build.sha1`.
 
+## Song-list mod
+
+`docs/dynamic_songs.md` describes the work towards a song list that is not fixed at 33.
+After the first `ninja` run (which fetches the tools and splits the DOL):
+
+```
+python tools/local/build_mod.py                      # patched DOL -> build/GY2E01/mod/main.dol
+python tools/local/build_mod.py --no-patches --mode shift   # must report MATCHES original
+python tools/local/build_iso.py <extracted disc> out.iso --dol build/GY2E01/mod/main.dol
+```
+
+This path uses GNU binutils only; the Metrowerks toolchain is not needed for it.
+
 ## Where to start
 
 See `docs/GY2E01_notes.md` for the initial analysis (code layout, landmarks, asset formats) and
