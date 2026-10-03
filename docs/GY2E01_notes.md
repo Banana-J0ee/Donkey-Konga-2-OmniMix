@@ -1,8 +1,8 @@
 # Donkey Konga 2 (USA, GY2E01) — initial analysis notes
 
 Generated from the first `dtk dol split` pass. Addresses are provisional landmarks, not confirmed
-translation-unit boundaries. Full string cross-references are in `GY2E01_string_xrefs.tsv`
-(regenerate with `python tools/local/string_xrefs.py`).
+translation-unit boundaries. Full string cross-references can be written to `GY2E01_string_xrefs.tsv`
+with `python tools/local/string_xrefs.py > docs/GY2E01_string_xrefs.tsv` (not kept in the repository).
 
 ## Executable
 

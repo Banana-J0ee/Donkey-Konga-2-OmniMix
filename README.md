@@ -123,6 +123,7 @@ Only needed if you change the mod itself. Requires `dtk`, GNU binutils for Power
 
 ```
 python tools/download_tool.py binutils build/binutils --tag 2.42-2      # or any powerpc-eabi binutils in build/binutils
+mkdir -p build/tools && cp /path/to/dtk build/tools/dtk                    # the link step calls dtk for the final DOL
 dtk dol split config/GY2E01/config.yml build/GY2E01                      # needs your main.dol in orig/GY2E01/sys/
 
 python tools/local/build_mod.py --no-patches --mode shift -o build/GY2E01/orig/main.dol
