@@ -3,9 +3,9 @@
 Goal: a Donkey Konga 2 build whose song list is as long as the song table on the disc,
 so the US and EU track lists, Donkey Konga 3 tracks and custom tracks can live on one disc.
 
-Status: implemented for `GY2E01` (USA). The patched executable passes the emulator test
-suite described below. It has **not** been confirmed on Dolphin or hardware yet beyond the
-layout-only test builds (which boot and play).
+Status: implemented for `GY2E01` (USA). The patched executable passes the emulator test suite
+described below, and builds of up to 108 songs have been played on Dolphin. The 175-song build with
+Donkey Konga 1 songs has not been played yet. Nothing has been tried on real hardware.
 
 ## How it works
 
@@ -102,14 +102,20 @@ To add a custom song, make a folder with the same files and add its name to the 
   an extra return panel after every K songs. Default: 5 on discs with more than 32 songs, none
   otherwise; `--return-every 0` turns it off.
 
-What the four discs give:
+What the discs give once duplicates are removed (175 songs):
 
-| Disc | ID | Regular songs | Imported |
+| Disc | ID | Regular songs | On the disc |
 |---|---|---|---|
 | DK2 USA | GY2E01 | 32 | 32 |
-| DK2 Europe | GY2P01 | 33 | 20 (the rest are on the US disc) |
-| DK3 Japan | GY3J01 | 56 | 56 |
+| DK2 Europe | GY2P01 | 33 | 19 |
+| DK3 Japan | GY3J01 | 56 | 51 |
+| DK1 USA | GKGE01 | 33 | 33 |
+| DK1 Europe | GKGP01 | 31 | 14 |
+| DK1 Japan | GKGJ01 | 32 | 26 |
 | DK2 Japan | GY2J01 | 33 | none yet: its song table is inside its executable |
+
+Donkey Konga 1 songs are converted on import; `docs/chart_formats.md` describes both formats, the
+conversion and how duplicates are recognised.
 
 ## Tests
 
@@ -124,6 +130,8 @@ ELFs with the allocator, resource manager and a few leaf functions hooked.
 - `tools/local/test_mod.py` — song table initialisation, stream paths, save paging.
 - `built_discs` in `test_diff.py` asks the patched code for every chart and stream of every
   song on a built disc and checks that the file exists.
+- `dk1_charts` runs charts converted from Donkey Konga 1 through the game's own chart parser
+  and compares the notes, rolls and audio times it reads with what the converter intended.
 
 ```
 python tools/local/test_mod.py [-v] [name ...]     # runs both files; names filter the tests
@@ -138,5 +146,9 @@ python tools/local/test_mod.py [-v] [name ...]     # runs both files; names filt
 - DK3 titles are Japanese. The US disc's font has the Japanese glyph pages, but DK3's font is
   slightly larger than DK2's, so a few characters may be missing.
 - DK3 charts are assumed to use only note types DK2 understands.
+- Donkey Konga 1 audio is 44.1 kHz where DK2 USA's own is 32 kHz. DK2 Japan ships 44.1 kHz streams
+  for the same engine, so this should play, but it has not been heard yet.
+- Donkey Konga 1 has no difficulty stars, prices or genres in a form that carries over; the import
+  estimates stars from note density and sets a price from them.
 - The list is shown in `songlist.txt` order; the retail game's hand-made order is not kept.
-- DK2 Japan songs need an extractor for the table in that disc's executable.
+- DK2 Japan songs need an extractor for the table in that disc's executable (as was done for DK1).

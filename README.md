@@ -1,44 +1,157 @@
-# Donkey Konga 2 decompilation
+# Donkey Konga 2 OmniMix
 
-A work-in-progress decompilation of Donkey Konga 2 (GameCube), built on
-[dtk-template](https://github.com/encounter/dtk-template).
+A mod of **Donkey Konga 2 (USA, GameCube, `GY2E01`)** whose song list is no longer fixed at 32 songs.
+The game reads its song table from the disc at boot, so songs from the other Donkey Konga discs —
+or your own — can be put on one disc.
 
-Supported version: `GY2E01` (USA, Rev 0).
+With all seven discs as sources the result is **175 different songs** on one ISO:
 
-This repository contains no game assets or code from the original disc. You need your own copy.
+| Disc | Game ID | Songs it adds |
+|---|---|---|
+| Donkey Konga 2 (USA) — the base | GY2E01 | 32 |
+| Donkey Konga 2 (Europe) | GY2P01 | 19 |
+| Donkey Konga 3 (Japan) | GY3J01 | 51 |
+| Donkey Konga (USA) | GKGE01 | 33 |
+| Donkey Konga (Europe) | GKGP01 | 14 |
+| Donkey Konga (Japan) | GKGJ01 | 26 |
+| Donkey Konga 2 (Japan) | GY2J01 | not supported yet (its song table is inside its executable) |
 
-## Building
+Songs that are the same recording on several discs are included once.
 
-1. Install Python 3 and [ninja](https://github.com/ninja-build/ninja/releases)
-   (see `docs/dependencies.md`).
-2. Put your disc image (ISO, RVZ, GCM, …) in `orig/GY2E01/`.
-3. Run:
+**This repository contains no game data**: no ISO, no executable, no charts, no audio. You need your own
+discs. What is here is the mod's source, a small patch file for the game's executable, and the tools that
+build a disc from files you extract yourself.
 
-   ```
-   python configure.py
-   ninja
-   ```
+## What the mod changes
 
-The first run downloads the toolchain, splits the DOL, relinks it and checks the result against
-`config/GY2E01/build.sha1`.
+- The number of songs comes from `Resource/SongInfo.res` (up to 254).
+- The song wheel, shop, Freestyle music menu, Challenge course, records and play-count ranking all
+  work with any number of songs.
+- Long song wheels scroll faster the longer you keep scrolling, and can have a "return" panel after
+  every few songs so you never have to scroll to the end to leave.
+- The save file is separate from the retail game's (`DONKEY KONGA 2 SONGMOD`, 31 blocks). Retail
+  saves are not read or touched.
+- A disc with the stock 32 songs and no return panels behaves like the retail game.
 
-## Song-list mod
+## Status
 
-The song list is read from `Resource/SongInfo.res` instead of being fixed at 32 songs, so
-songs from other discs (or custom ones) can be added. See `docs/dynamic_songs.md`.
+The game logic is tested by running the patched and the retail executable side by side in a PowerPC
+interpreter (`tools/local/test_mod.py`). On Dolphin, builds up to 108 songs have been played; the
+175-song build with Donkey Konga 1 songs is new. Not yet confirmed on real hardware.
+
+Known gaps are listed at the end of `docs/dynamic_songs.md`.
+
+## How to make the ISO
+
+You need:
+
+- **Python 3.8+**
+- **[decomp-toolkit](https://github.com/encounter/decomp-toolkit/releases)** (`dtk`), to unpack disc images
+  (ISO, RVZ, GCM, WIA, NKit are all fine)
+- your own disc images
+
+All commands are run from the repository folder. On Windows use `python` and `dtk.exe`; on Linux/macOS
+`python3` and `./dtk`.
+
+### 1. Unpack the discs
 
 ```
+dtk disc extract "Donkey Konga 2 (USA).rvz"   discs/dk2us
+dtk disc extract "Donkey Konga 2 (Europe).rvz" discs/dk2eu
+dtk disc extract "Donkey Konga 3 (Japan).rvz"  discs/dk3jp
+dtk disc extract "Donkey Konga (USA).rvz"      discs/dk1us
+dtk disc extract "Donkey Konga (Europe).rvz"   discs/dk1eu
+dtk disc extract "Donkey Konga (Japan).rvz"    discs/dk1jp
+```
+
+Only Donkey Konga 2 (USA) is required. Leave out any disc you do not have.
+
+### 2. Patch the executable
+
+```
+python tools/local/dolpatch.py apply discs/dk2us/sys/main.dol patches/GY2E01_songmod.dkpatch songmod_main.dol
+```
+
+The patch checks that your `main.dol` is the retail USA one (SHA-1 `580437dd830b672cc6fd71646af80e766afd5448`)
+and that the result is right.
+
+### 3. Collect the songs into a library
+
+```
+python tools/songs/songtool.py import discs/dk2us library --prefix us_ --base
+python tools/songs/songtool.py import discs/dk2eu library --prefix eu_
+python tools/songs/songtool.py import discs/dk3jp library --prefix dk3_
+python tools/songs/songtool.py import discs/dk1us library --prefix dk1us_
+python tools/songs/songtool.py import discs/dk1eu library --prefix dk1eu_
+python tools/songs/songtool.py import discs/dk1jp library --prefix dk1jp_
+```
+
+The first line (with `--base`) is required; it also stores the ending song and the tutorial, which
+every build needs. Keep the prefixes as shown: they decide which copy of a duplicated song is kept.
+
+Each song becomes a folder in `library/`, and `library/songlist.txt` lists what goes on the disc, in
+game order. After every import the list is checked for duplicates.
+
+### 4. Build the disc
+
+```
+python tools/songs/songtool.py build discs/dk2us library build/omnimix --dol songmod_main.dol --iso OmniMix.iso
+```
+
+`OmniMix.iso` is the result. It has the same game ID as the retail game, so in Dolphin it shares the
+game's settings but uses its own save file.
+
+## Choosing what goes on the disc
+
+- **Order / leaving songs out:** edit `library/songlist.txt` (one folder name per line; `#` starts a
+  comment), or pass another list with `--songlist FILE`. Scores are saved by position in the list, so
+  reordering an existing list moves scores to other songs.
+- **Return panels:** `--return-every 5` puts a return panel after every 5 songs on the song wheel and
+  in the shop. `--return-every 0` turns them off. Without the option, discs with more than 32 songs
+  get one every 5 songs.
+- **Duplicates:** `python tools/songs/songtool.py dedupe library` compares the audio of every song and
+  keeps one of each recording. Dropped songs stay in the library and appear in `songlist.txt` as
+  `#duplicate name ...` lines. To keep a song the check would drop, write `# keep` after its name.
+- **Your own songs:** make a folder like the others — `info.txt`, nine charts
+  (`1e 1h 1x 2e 2h 2x 4 b c` `.mid`), `audio.dsp` — and add its name to `songlist.txt`. Charts that are
+  missing are derived from the ones present. `python tools/songs/songtool.py list library` shows what
+  the library holds.
+
+## Building the patch from source
+
+Only needed if you change the mod itself. Requires `dtk`, GNU binutils for PowerPC and clang:
+
+```
+python tools/download_tool.py binutils build/binutils --tag 2.42-2      # or any powerpc-eabi binutils in build/binutils
+dtk dol split config/GY2E01/config.yml build/GY2E01                      # needs your main.dol in orig/GY2E01/sys/
+
 python tools/local/build_mod.py --no-patches --mode shift -o build/GY2E01/orig/main.dol
                                                      # relink check: must report MATCHES original
 python tools/local/build_mod.py                      # patched DOL -> build/GY2E01/mod/main.dol
-python tools/songs/songtool.py build <extracted disc> <song library> out_disc \
-       --dol build/GY2E01/mod/main.dol --iso out.iso
+python tools/local/dolpatch.py make orig/GY2E01/sys/main.dol build/GY2E01/mod/main.dol patches/GY2E01_songmod.dkpatch
 ```
 
-This path needs GNU binutils for PowerPC and clang; the Metrowerks toolchain is not needed.
-The asm it patches comes from `dtk dol split` (the first `ninja` run does this).
+The mod is C (`mod/src/`) plus instruction-level patches to the game (`mod/patches/`), linked with GNU
+`ld` into a copy of the game's executable; no Metrowerks compiler is needed. The patch file stores the
+result as pieces copied from the original plus the mod's own bytes.
 
-## Where to start
+Tests (need the build above, and a library/disc in the places the tests name):
 
-See `docs/GY2E01_notes.md` for the initial analysis (code layout, landmarks, asset formats) and
-`docs/getting_started.md` for the general dtk workflow.
+```
+python tools/local/test_mod.py [-v] [name ...]
+```
+
+## Documentation
+
+- `docs/dynamic_songs.md` — how the mod works, the save layout, the limits found along the way.
+- `docs/chart_formats.md` — the chart and audio formats of Donkey Konga 1 and 2, and how one is
+  converted to the other.
+- `docs/GY2E01_notes.md` — notes on the game's executable.
+
+## Credits
+
+Built on [dtk-template](https://github.com/encounter/dtk-template) and
+[decomp-toolkit](https://github.com/encounter/decomp-toolkit) by encounter. The Donkey Konga custom-song
+community (Konga Beat and related tools) documented the texture and song basics this started from.
+
+Donkey Konga is © Nintendo / Namco. This project is not affiliated with either.
