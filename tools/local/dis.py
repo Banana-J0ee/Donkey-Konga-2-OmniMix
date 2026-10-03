@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Print one function's disassembly from dtk's split asm, annotating string refs.
 Usage: python tools/local/dis.py fn_80024070 [more names or addresses...]"""
-import re, sys, glob
-asm = sorted(glob.glob("build/GY2E01/asm/*.s"))
+import re, sys, glob, os
+# ASM_DIR lets the same tool read another game's dtk output
+asm = sorted(glob.glob(os.environ.get("ASM_DIR", "build/GY2E01/asm") + "/*.s"))
 strings = {}
 funcs = {}
 cur=None

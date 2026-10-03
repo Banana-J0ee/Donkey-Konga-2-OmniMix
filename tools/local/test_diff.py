@@ -1208,3 +1208,135 @@ def test_built_discs():
 
 
 EXTRA += [test_built_discs]
+
+
+# ---- charts converted from Donkey Konga 1 -----------------------------------------------
+
+def game_chart(g, data, players=1):
+    """Parse a chart with the game's own code; returns per-track notes as
+    (time on the game clock in s, type, roll length in ticks) and the header values."""
+    e = g.e
+    buf = e.malloc(len(data) + 16)
+    e.write(buf, data)
+    score = e.malloc(0x200)
+    e.call("fn_80023E44", score)
+    e.w32(score + 0x9c, buf)
+    e.w32(score + 0x10, players)
+    ok = e.call("fn_800241B8", score, max_steps=200_000_000)
+    bar_end, offset = e.r32(score + 0x170), e.r32(score + 0x174)
+    tracks = []
+    for i in range(players):
+        h = e.r32(score + 0xbc + 4 * i)
+        cnt, arr = e.r32(h + 0x10), e.r32(h + 0x14)
+        notes = []
+        for k in range(cnt):
+            r = e.read(arr + 0x20 * k, 0x20)
+            tick, t, dur = struct.unpack(">III", r[:12])
+            notes.append(((t - (bar_end - offset)) / 1e6, r[0x19], dur))
+        tracks.append(notes)
+    speed = struct.unpack(">f", e.read(score + 0x184, 4))[0]
+    return ok, tracks, speed
+
+
+def test_dk1_charts():
+    """Charts converted from Donkey Konga 1 are read by the game as intended."""
+    import os, glob
+    lib = "../library"
+    songs = sorted(glob.glob(os.path.join(lib, "dk1*")))
+    check(bool(songs), "a library with Donkey Konga 1 songs is available to check (../library)")
+    if not songs:
+        return
+    g = Game(MOD_ELF)
+    g.e.allow_wild = True
+    g.e.hook("fn_800D6368", lambda e: e.ret())
+    TYPE = {(63,): 0, (64,): 1, (39,): 2, (63, 64): 3}
+    picked = [songs[0], songs[len(songs) // 2], songs[-1]] + [s for s in songs if s.endswith(("hungary", "08likewow"))]
+    for song in picked:
+        name = os.path.basename(song)
+        for chart, players in (("1x", 1), ("2h", 2), ("4", 4)):
+            data = open(os.path.join(song, chart + ".mid"), "rb").read()
+            ok, tracks, speed = game_chart(g, data, players)
+            # what the file says, read independently: notes per track as (seconds, type, is roll)
+            want = midi_reference(data)[:players]
+            good = ok == 1 and len(tracks) == players
+            worst = 0.0
+            for got, ref in zip(tracks, want):
+                good &= len(got) == len(ref) and [n[1] for n in got] == [r[1] for r in ref] \
+                    and [n[2] > 0 for n in got] == [r[2] for r in ref]
+                if len(got) == len(ref):
+                    worst = max([worst] + [abs(n[0] - r[0]) for n, r in zip(got, ref)])
+            check(good and worst < 0.002 and min(n[0] for t in tracks for n in t) >= 1.6 and 0.5 < speed < 2.6,
+                  f"{name} {chart}: the game reads {sum(map(len, tracks))} notes with the intended types, rolls and "
+                  f"audio times (worst {worst * 1000:.2f} ms)")
+
+    # La Bamba is on Donkey Konga (Japan) and Donkey Konga 2 (USA) with the same recording
+    mine, official = os.path.join(lib, "dk1jp_labamba", "1h.mid"), os.path.join(lib, "us_08labamba", "1h.mid")
+    if os.path.exists(mine) and os.path.exists(official):
+        a = game_chart(g, open(mine, "rb").read())[1][0]
+        b = game_chart(g, open(official, "rb").read())[1][0]
+        close = sum(1 for x, y in zip(a, b) if x[1] == y[1] and abs(x[0] - y[0]) < 0.05)
+        check(len(a) == len(b) and close >= 0.97 * len(b),
+              f"La Bamba converted from Donkey Konga 1 matches the Donkey Konga 2 chart: {close} of {len(b)} notes "
+              "of the same type within 50 ms")
+
+
+def midi_reference(data):
+    """Notes of a chart file: per player track, (audio seconds, type, is roll)."""
+    assert data[:4] == b"MThd"
+    ntr, div = struct.unpack(">HH", data[10:14])
+    pos, tracks = 14, []
+    for _ in range(ntr):
+        ln = struct.unpack(">I", data[pos + 4:pos + 8])[0]
+        t, ev, i, tick, status = data[pos + 8:pos + 8 + ln], [], 0, 0, 0
+        pos += 8 + ln
+        while i < len(t):
+            d = 0
+            while True:
+                c = t[i]; i += 1; d = d << 7 | c & 0x7F
+                if not c & 0x80:
+                    break
+            tick += d
+            if t[i] in (0xFF, 0xF0):
+                kind = t[i]; typ = t[i + 1] if kind == 0xFF else None
+                i += 2 if kind == 0xFF else 1
+                l = 0
+                while True:
+                    c = t[i]; i += 1; l = l << 7 | c & 0x7F
+                    if not c & 0x80:
+                        break
+                ev.append((tick, kind, typ, t[i:i + l])); i += l
+            else:
+                if t[i] & 0x80:
+                    status = t[i]; i += 1
+                n = 1 if status & 0xF0 in (0xC0, 0xD0) else 2
+                ev.append((tick, status, None, t[i:i + n])); i += n
+        tracks.append(ev)
+    cond = tracks[0]
+    tempos = [(e[0], int.from_bytes(e[3], "big")) for e in cond if e[1] == 0xFF and e[2] == 0x51]
+    sigs = [e for e in cond if e[1] == 0xFF and e[2] == 0x58]
+    sx = [e[3] for e in cond if e[1] == 0xF0][0]
+
+    def seconds(tick):
+        t, last, us = 0.0, 0, 500000
+        for tk, u in tempos:
+            if tk >= tick and tk != 0:
+                break
+            t += (tk - last) * us / div / 1e6
+            last, us = tk, u
+        return t + (tick - last) * us / div / 1e6
+    shift = (sx[4] * 128 + sx[5]) / 1000 - seconds(sigs[0][3][0] * (div // (1 << (sigs[0][3][1] - 2))))
+    out = []
+    for ev in tracks[1:]:
+        notes, on = {}, {}
+        for tick, status, _, d in ev:
+            if status == 0x99 and d[1]:
+                notes.setdefault(tick, [set(), 0])[0].add(d[0]); on[d[0]] = tick
+            elif status == 0x99 and d[0] in on:
+                if tick - on[d[0]] >= div // 4:
+                    notes[on[d[0]]][1] = 1
+        typ = {frozenset((63,)): 0, frozenset((64,)): 1, frozenset((39,)): 2, frozenset((63, 64)): 3}
+        out.append([(seconds(tk) + shift, typ.get(frozenset(p), -1), bool(r)) for tk, (p, r) in sorted(notes.items())])
+    return out
+
+
+EXTRA += [test_dk1_charts]

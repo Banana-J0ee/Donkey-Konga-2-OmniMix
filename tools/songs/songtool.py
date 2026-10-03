@@ -13,17 +13,32 @@ Songs live in a library folder, one sub-folder per song:
 Commands:
 
     songtool.py import DISC LIBRARY --prefix us_ [--base]
-        Copy the songs of an extracted disc (a folder with files/Resource/
-        SongInfo.res, files/Score and files/stream/score) into the library.
-        The last two entries of a disc's song table are its ending song and
-        its tutorial, not regular songs, and are left out; with --base they
-        are stored as _ending and _tutorial, which every build needs.
-        Songs whose title is already in the library are skipped.
+        Copy the songs of an extracted disc into the library. Two kinds of
+        disc are understood:
+          Donkey Konga 2 (USA, Europe) and 3: files/Resource/SongInfo.res,
+            files/Score, files/stream/score. The last two entries of the song
+            table are the ending song and the tutorial, not regular songs, and
+            are left out; with --base they are stored as _ending and
+            _tutorial, which every build needs.
+          Donkey Konga 1 (any region): its charts are converted to the
+            Donkey Konga 2 format and its titles are read from the executable
+            (see dk1.py).
+        Songs whose title is already in the library are skipped. Afterwards
+        songlist.txt is checked for duplicates (see dedupe).
+
+    songtool.py dedupe LIBRARY [--prefer us_,dk1us_,...]
+        Find songs that are the same recording under different names (the
+        audio is compared, not the titles) and keep one of each in
+        songlist.txt; the others stay in the library, commented out in the
+        list. Which copy is kept follows --prefer (folder name prefixes, best
+        first); folders with other prefixes, such as your own songs, win.
+        To keep a song the check would drop, write "# keep" after its name.
 
     songtool.py build BASE_DISC LIBRARY OUT_DISC [--dol main.dol] [--iso out.iso] [--songlist FILE]
                       [--return-every K]
-        Make a new extracted-disc folder from the base disc with every song
-        in songlist.txt (or FILE), and optionally an ISO. --return-every K puts
+        Make an extracted-disc folder from the base disc with every song in
+        songlist.txt (or FILE), and optionally an ISO. An existing OUT_DISC is
+        updated in place (--clean starts over). --return-every K puts
         an extra return panel on the song wheel after every K songs (default 5
         on discs with more than 32 songs, 0 = none).
 
@@ -36,6 +51,7 @@ import argparse, os, re, shutil, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "local"))
+sys.path.insert(0, HERE)
 
 CHARTS = ["1e", "1h", "1x", "2e", "2h", "2x", "4", "b", "c"]
 INFO_KEYS = ["SONGNAME", "OFFSET", "LENGTH", "PRICE", "1E", "1H", "1X", "2E", "2H", "2X", "4", "B", "C", "RUBY",
@@ -45,6 +61,13 @@ CHART_PLAYERS = {"1e": 1, "1h": 1, "1x": 1, "c": 1, "2e": 2, "2h": 2, "2x": 2, "
 CHART_FALLBACK = {"1e": ["1h", "1x"], "1x": ["1h", "1e"], "1h": ["1x", "1e", "c"], "c": ["1h", "1x", "1e"],
                   "2e": ["2h", "2x", "1e", "1h"], "2x": ["2h", "2e", "1x", "1h"], "2h": ["2x", "2e", "1h"],
                   "b": ["2h", "2x", "2e", "1h"], "4": ["2h", "2x", "2e", "1h"]}
+# Which copy of a duplicated song to keep, best first: English-titled discs
+# before Japanese ones, the base game before the others.
+PREFER = ["us_", "dk1us_", "eu_", "dk1eu_", "dk3_", "dk1jp_"]
+# Loudness-curve correlation above which two songs count as the same recording.
+# Across the seven Donkey Konga discs, re-releases of one recording score 0.99
+# or more, a re-cut of the same piece 0.91, and unrelated songs at most 0.88.
+SAME_RECORDING = 0.90
 MAX_SONGS = 254
 RETAIL_SONGS = 32
 RETURN_EVERY_DEFAULT = 5
@@ -113,6 +136,70 @@ def derive_chart(src, players):
     return b"MThd" + struct.pack(">IHHH", 6, 1, 1 + players, div) + tempo + b"".join(chosen)
 
 
+# ---- audio fingerprints -------------------------------------------------------------
+#
+# Every ADPCM frame starts with a byte whose low nibble is the frame's scale,
+# i.e. its loudness on a log scale. Averaged over quarter seconds that gives a
+# loudness curve of the whole song without decoding it, and the curve is the
+# same whatever the sample rate the disc used.
+
+FP_HZ = 4
+
+
+def fingerprint(path, skip_seconds=0.0):
+    """skip_seconds: silence the DK1 import put in front of the audio (AUDIOLEAD in info.txt)."""
+    d = open(path, "rb").read()
+    samples, _, rate = struct.unpack(">III", d[0x20:0x2c])
+    block = struct.unpack(">H", d[6:8])[0] or 0x800
+    data = d[0xe0:]
+    scales = bytearray()
+    for off in range(0, len(data), block * 2):
+        scales += data[off:off + block:8]
+    scales = scales[round(skip_seconds * rate / 14):samples // 14 + 1]
+    per_bin = rate / 14 / FP_HZ
+    out, i = [], 0.0
+    while int(i + per_bin) <= len(scales):
+        seg = scales[int(i):int(i + per_bin)]
+        out.append(round(10 * sum(b & 15 for b in seg) / len(seg)))
+        i += per_bin
+    return out
+
+
+def song_fingerprint(folder):
+    """Fingerprint of a library song, cached in fingerprint.txt."""
+    cache = os.path.join(folder, "fingerprint.txt")
+    audio = os.path.join(folder, "audio.dsp")
+    if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(audio):
+        return [int(x) for x in open(cache).read().split()]
+    info = dict(read_info(os.path.join(folder, "info.txt"))) if os.path.exists(os.path.join(folder, "info.txt")) else {}
+    fp = fingerprint(audio, float(info.get("AUDIOLEAD", b"0") or 0))
+    try:
+        open(cache, "w").write(" ".join(map(str, fp)) + "\n")
+    except OSError:
+        pass
+    return fp
+
+
+def _corr(a, b):
+    n = min(len(a), len(b))
+    if n < 8:
+        return 0.0
+    a, b = a[:n], b[:n]
+    ma, mb = sum(a) / n, sum(b) / n
+    va = sum((x - ma) ** 2 for x in a)
+    vb = sum((y - mb) ** 2 for y in b)
+    if not va or not vb:
+        return 0.0
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / (va * vb) ** 0.5
+
+
+def similarity(a, b, max_lag=3 * FP_HZ):
+    """1.0 for the same recording, allowing a few seconds' difference in where it starts."""
+    if abs(len(a) - len(b)) > max_lag:
+        return 0.0
+    return max(max(_corr(a[lag:], b), _corr(a, b[lag:])) for lag in range(max_lag + 1))
+
+
 # ---- library ----------------------------------------------------------------------
 
 def read_info(path):
@@ -153,16 +240,131 @@ def title_key(v):
     return re.sub(rb"\s+", b" ", v.strip()).lower()
 
 
+def existing_titles(library):
+    return {title_key(entry_get(read_info(os.path.join(library, d, "info.txt")), "SONGNAME")): d
+            for d in song_dirs(library, special=True)}
+
+
+def finish_import(a, added, skipped, what):
+    # keep songlist.txt in step: new songs go at the end
+    lst = os.path.join(a.library, "songlist.txt")
+    listed = []
+    if os.path.exists(lst):
+        for l in open(lst, encoding="utf-8"):
+            name = l[len(DUP_MARK):].split()[:1] if l.startswith(DUP_MARK) else [l.split("#")[0].strip()]
+            listed += [n for n in name if n]
+        if not open(lst, encoding="utf-8").read().endswith("\n"):
+            open(lst, "a", encoding="utf-8").write("\n")
+    with open(lst, "a", encoding="utf-8") as f:
+        for folder, _ in added:
+            if folder not in listed:
+                f.write(folder + "\n")
+    partial = [f for f, n in added if n < len(CHARTS)]
+    print(f"imported {len(added)} songs from {a.disc} ({what}; {len(partial)} with missing charts that will be "
+          f"derived), skipped {len(skipped)} already in the library")
+    if a.verbose:
+        for fname, dup in skipped:
+            print(f"  skipped {fname}: same title as {dup}")
+    dedupe(a.library, PREFER, quiet=not a.verbose)
+
+
 def cmd_import(a):
     disc = a.disc
-    info_path = os.path.join(disc, "files", "Resource", "SongInfo.res")
-    if not os.path.exists(info_path):
-        sys.exit(f"{info_path} not found (Donkey Konga 2 Japan keeps its song table inside the executable; "
-                 "it cannot be imported this way)")
-    entries = parse_songinfo(open(info_path, "rb").read())
     os.makedirs(a.library, exist_ok=True)
-    existing = {title_key(entry_get(read_info(os.path.join(a.library, d, "info.txt")), "SONGNAME")): d
-                for d in song_dirs(a.library, special=True)}
+    info_path = os.path.join(disc, "files", "Resource", "SongInfo.res")
+    if os.path.exists(info_path):
+        return import_dk2(a, info_path)
+    if os.path.isdir(os.path.join(disc, "files", "Game", "Sheet", "Solo")):
+        return import_dk1(a)
+    sys.exit(f"{disc}: neither a Donkey Konga 2/3 disc (files/Resource/SongInfo.res) nor a Donkey Konga 1 disc "
+             "(files/Game/Sheet). Donkey Konga 2 Japan keeps its song table inside the executable and cannot be "
+             "imported yet.")
+
+
+# difficulty stars from notes per second, fitted to the songs of Donkey Konga 2 and 3
+STAR_FIT = {"1e": (3.60, -1.10), "1h": (2.87, -2.08), "1x": (2.74, -3.30), "2e": (5.86, -2.05), "2h": (3.05, -0.48),
+            "2x": (3.96, -3.89), "4": (3.35, 0.22), "b": (4.38, -1.39), "c": (2.54, -1.01)}
+GAME_MUSIC = ("mario", "zelda", "kirby", "donkey", "dk rap", "pok", "smash", "rainbow cruise")
+CLASSICAL = ("hungarian dance", "turkish march")
+
+
+def ascii_title(title):
+    """Western titles as plain ASCII (the game's font reads bytes above 0x7F as Japanese)."""
+    try:
+        text = title.decode("ascii")
+    except UnicodeDecodeError:
+        import unicodedata
+        text = unicodedata.normalize("NFKD", title.decode("latin1")).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", text).strip().encode()
+
+
+def import_dk1(a):
+    import dk1
+    disc = a.disc
+    rows = dk1.song_table(disc)
+    japanese = any(any(b >= 0x80 for b in r[0]) and _is_sjis(r[0]) for r in rows) and \
+        sum(1 for r in rows if any(b >= 0x80 for b in r[0])) > len(rows) // 2
+    existing = existing_titles(a.library)
+    added, skipped = [], []
+    for row in rows:
+        title = row[0]
+        if japanese:
+            title = title.replace("\u25bd".encode("shift_jis"), b"").strip()   # a stand-in for a heart symbol
+        else:
+            title = ascii_title(title)
+        folder = a.prefix + re.sub(r"[^A-Za-z0-9]", "", row[2])
+        if title_key(title) in existing and existing[title_key(title)] != folder:
+            skipped.append((row[2], existing[title_key(title)]))
+            continue
+        audio = dk1.find_file(os.path.join(disc, "files", os.path.dirname(row[1])), os.path.basename(row[1]))
+        if audio is None:
+            sys.exit(f"missing audio for {row[2]}: {row[1]}")
+        samples, rate = dk1.stream_info(audio)
+        charts, counts, facts = dk1.convert_song(disc, row[:1] + row[1:], rate)
+        if facts["skipped"] and a.verbose:
+            print(f"  {row[2]}: {facts['skipped']} notes of unsupported types left out")
+        dst = os.path.join(a.library, folder)
+        os.makedirs(dst, exist_ok=True)
+        for c, data in charts.items():
+            open(os.path.join(dst, c + ".mid"), "wb").write(data)
+        lead = dk1.pad_stream(audio, os.path.join(dst, "audio.dsp"), facts["lead"])
+        assert abs(lead - facts["lead"]) < 1e-6, (lead, facts["lead"])
+        low = title.lower()
+        genre = 0 if any(k.encode() in low for k in GAME_MUSIC) else 4 if any(k.encode() in low for k in CLASSICAL) else 1
+        stars = {}
+        for c in CHARTS:
+            k, m = STAR_FIT[c]
+            nps = counts.get(c, counts.get("1h", 0)) / max(facts["seconds"], 1.0)
+            stars[c] = min(max(round(k * nps + m), 1), 8)
+        info = [("SONGNAME", title), ("OFFSET", b"%.2f" % (lead + min(facts["start"], 3.0))), ("LENGTH", b"180"),
+                ("PRICE", b"%d" % (500 + 150 * stars["1x"]))]
+        info += [(c.upper(), b"%d" % stars[c]) for c in CHARTS]
+        info += [("RUBY", b""), ("COMMENT", b""), ("GENRE", b"%d" % genre)]
+        if lead:
+            info.append(("AUDIOLEAD", b"%.6f" % lead))      # silence added in front of the audio, in seconds
+        with open(os.path.join(dst, "info.txt"), "wb") as f:
+            for k, v in info:
+                f.write(k.encode() + b"=" + v + b"\r\n")
+        if os.path.exists(os.path.join(dst, "fingerprint.txt")):
+            os.remove(os.path.join(dst, "fingerprint.txt"))
+        song_fingerprint(dst)
+        existing[title_key(title)] = folder
+        added.append((folder, len(charts)))
+    finish_import(a, added, skipped, "Donkey Konga 1 charts converted")
+
+
+def _is_sjis(b):
+    try:
+        b.decode("shift_jis")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def import_dk2(a, info_path):
+    disc = a.disc
+    entries = parse_songinfo(open(info_path, "rb").read())
+    existing = existing_titles(a.library)
     added, skipped = [], []
     n_regular = len(entries) - 2
     for idx, e in enumerate(entries):
@@ -193,24 +395,75 @@ def cmd_import(a):
         if not os.path.exists(audio):
             sys.exit(f"missing audio for {fname}: {audio}")
         shutil.copyfile(audio, os.path.join(dst, "audio.dsp"))
+        song_fingerprint(dst)
         existing[title_key(title)] = folder
         if folder not in SPECIAL:
             added.append((folder, n_charts))
-    # keep songlist.txt in step: new songs go at the end
-    lst = os.path.join(a.library, "songlist.txt")
-    listed = []
-    if os.path.exists(lst):
-        listed = [l.split("#")[0].strip() for l in open(lst, encoding="utf-8")]
-    with open(lst, "a", encoding="utf-8") as f:
-        for folder, _ in added:
-            if folder not in listed:
-                f.write(folder + "\n")
-    partial = [f for f, n in added if n < len(CHARTS)]
-    print(f"imported {len(added)} songs from {disc} ({len(partial)} with missing charts that will be derived), "
-          f"skipped {len(skipped)} already in the library")
-    if a.verbose:
-        for fname, dup in skipped:
-            print(f"  skipped {fname}: same title as {dup}")
+    finish_import(a, added, skipped, "Donkey Konga 2/3 format")
+
+
+# ---- duplicates -----------------------------------------------------------------------
+
+DUP_MARK = "#duplicate "
+
+
+def dedupe(library, prefer, quiet=False):
+    """Keep one song of each recording in songlist.txt; comment the others out."""
+    lst = os.path.join(library, "songlist.txt")
+    if not os.path.exists(lst):
+        return 0
+    have = set(song_dirs(library))
+    lines = open(lst, encoding="utf-8").read().split("\n")
+    entries = []        # (line index, folder), duplicates marked earlier included so the choice can change
+    pinned = set()      # "name  # keep": never dropped, whatever it resembles
+    for i, line in enumerate(lines):
+        name = line[len(DUP_MARK):].split()[0] if line.startswith(DUP_MARK) else line.split("#")[0].strip()
+        if name in have:
+            entries.append((i, name))
+            if not line.startswith(DUP_MARK) and re.search(r"#\s*keep\b", line):
+                pinned.add(name)
+
+    def rank(name):
+        for k, pre in enumerate(prefer):
+            if name.startswith(pre):
+                return k
+        return -1       # anything else (your own songs) beats the game discs
+
+    fps = {name: song_fingerprint(os.path.join(library, name)) for _, name in entries}
+    order = sorted(range(len(entries)), key=lambda k: (rank(entries[k][1]), k))
+    kept, dropped = [], {}
+    for k in order:
+        name = entries[k][1]
+        match = None if name in pinned else next(
+            ((other, sim) for other in kept if other not in pinned
+             for sim in [similarity(fps[name], fps[other])] if sim >= SAME_RECORDING), None)
+        if match:
+            dropped[name] = match
+        else:
+            kept.append(name)
+    changed = 0
+    for i, name in entries:
+        if name in dropped:
+            other, sim = dropped[name]
+            new = f"{DUP_MARK}{name}   same recording as {other} (match {sim:.3f})"
+        else:
+            new = lines[i] if name in pinned else name
+        if lines[i] != new:
+            changed += 1
+            lines[i] = new
+    if changed:
+        open(lst, "w", encoding="utf-8").write("\n".join(lines).rstrip("\n") + "\n")
+    if not quiet or changed:
+        print(f"songlist.txt: {len(kept)} songs, {len(dropped)} duplicates left out"
+              + (f" ({changed} lines changed)" if changed else ""))
+    if not quiet:
+        for name, (other, sim) in sorted(dropped.items()):
+            print(f"  {name}: same recording as {other} ({sim:.3f})")
+    return len(dropped)
+
+
+def cmd_dedupe(a):
+    dedupe(a.library, [p for p in a.prefer.split(",") if p], quiet=False)
 
 
 def cmd_list(a):
@@ -238,21 +491,36 @@ def cmd_build(a):
 
     if os.path.abspath(out) == os.path.abspath(base):
         sys.exit("output folder must differ from the base disc folder")
-    if os.path.exists(out):
+    if a.clean and os.path.exists(out):
         shutil.rmtree(out)
-    # copy the base disc without its charts and song audio
-    def ignore(d, items):
-        rel = os.path.relpath(d, base).replace("\\", "/")
-        if rel == "files/Score":
-            return items
-        if rel == "files/stream/score":
-            return items
-        return []
-    shutil.copytree(base, out, ignore=ignore)
+
+    # An existing output folder is brought up to date rather than rebuilt:
+    # files that are already right are left alone, so an interrupted build can
+    # simply be run again.
+    def put_file(src, dst):
+        if not (os.path.exists(dst) and os.path.getsize(dst) == os.path.getsize(src)
+                and os.path.getmtime(dst) >= os.path.getmtime(src)):
+            shutil.copyfile(src, dst)
+
+    def put_bytes(data, dst):
+        if not (os.path.exists(dst) and os.path.getsize(dst) == len(data) and open(dst, "rb").read() == data):
+            open(dst, "wb").write(data)
+
+    # the base disc without its charts and song audio
+    for d, dirs, files in os.walk(base):
+        rel = os.path.relpath(d, base)
+        if rel.replace("\\", "/") in ("files/Score", "files/stream/score"):
+            continue
+        os.makedirs(os.path.join(out, rel), exist_ok=True)
+        for f in files:
+            if rel.replace("\\", "/") == "sys" and f == "main.dol" and a.dol:
+                continue
+            put_file(os.path.join(d, f), os.path.join(out, rel, f))
     score_dir = os.path.join(out, "files", "Score")
     stream_dir = os.path.join(out, "files", "stream", "score")
     os.makedirs(score_dir, exist_ok=True)
     os.makedirs(stream_dir, exist_ok=True)
+    wanted_scores, wanted_streams = set(), set()
 
     entries = []
     derived = 0
@@ -277,11 +545,13 @@ def cmd_build(a):
                     sys.exit(f"{d}: cannot derive chart {c}")
                 data = derive_chart(have[source], CHART_PLAYERS[c])
                 derived += 1
-            open(os.path.join(score_dir, f"{fname}_{c}.mid"), "wb").write(data)
+            put_bytes(data, os.path.join(score_dir, f"{fname}_{c}.mid"))
+            wanted_scores.add(f"{fname}_{c}.mid".lower())
         audio = os.path.join(src, "audio.dsp")
         if not os.path.exists(audio):
             sys.exit(f"{d}: audio.dsp missing")
-        shutil.copyfile(audio, os.path.join(stream_dir, f"{i + 1:02d}.dsp"))
+        put_file(audio, os.path.join(stream_dir, f"{i + 1:02d}.dsp"))
+        wanted_streams.add(f"{i + 1:02d}.dsp")
         e = [("SONGNAME", dict(info).get("SONGNAME", fname.encode())), ("FILENAME", fname.encode())]
         for k in INFO_KEYS[1:]:
             e.append((k, dict(info).get(k, b"0" if k not in ("RUBY", "COMMENT") else b"")))
@@ -296,16 +566,29 @@ def cmd_build(a):
         for c in CHARTS:
             p = os.path.join(src, c + ".mid")
             if os.path.exists(p):
-                shutil.copyfile(p, os.path.join(score_dir, f"{fname}_{c}.mid"))
-        shutil.copyfile(os.path.join(src, "audio.dsp"), os.path.join(stream_dir, f"{n + slot + 1:02d}.dsp"))
+                put_file(p, os.path.join(score_dir, f"{fname}_{c}.mid"))
+                wanted_scores.add(f"{fname}_{c}.mid".lower())
+        put_file(os.path.join(src, "audio.dsp"), os.path.join(stream_dir, f"{n + slot + 1:02d}.dsp"))
+        wanted_streams.add(f"{n + slot + 1:02d}.dsp")
         e = [("SONGNAME", info.get("SONGNAME", b"")), ("FILENAME", fname.encode())]
         for k in INFO_KEYS[1:]:
             e.append((k, info.get(k, b"")))
         entries.append(e)
+    # files of songs that are no longer on the list
+    stale = [os.path.join(score_dir, f) for f in os.listdir(score_dir) if f.lower() not in wanted_scores]
+    stale += [os.path.join(stream_dir, f) for f in os.listdir(stream_dir) if f not in wanted_streams]
+    left = 0
+    for p in stale:
+        try:
+            os.remove(p)
+        except OSError:
+            left += 1
+    if left:
+        sys.exit(f"{left} files from an earlier build could not be removed from {out}; build into a new folder")
     every = a.return_every
     if every is None:
         every = RETURN_EVERY_DEFAULT if n > RETAIL_SONGS else 0
-    open(os.path.join(out, "files", "Resource", "SongInfo.res"), "wb").write(write_songinfo(entries, every))
+    put_bytes(write_songinfo(entries, every), os.path.join(out, "files", "Resource", "SongInfo.res"))
 
     # memory card messages quote the size of the save file
     res_dir = os.path.join(out, "files", "Resource")
@@ -318,7 +601,7 @@ def cmd_build(a):
                 open(p, "wb").write(new)
 
     if a.dol:
-        shutil.copyfile(a.dol, os.path.join(out, "sys", "main.dol"))
+        put_bytes(open(a.dol, "rb").read(), os.path.join(out, "sys", "main.dol"))
     print(f"built {out}: {n} songs + ending + tutorial, {derived} charts derived, "
           + (f"return panel every {every} songs" if every else "no extra return panels"))
     if a.iso:
@@ -339,6 +622,7 @@ def main():
     p.add_argument("base_disc"); p.add_argument("library"); p.add_argument("out_disc")
     p.add_argument("--dol"); p.add_argument("--iso")
     p.add_argument("--songlist", help="use this list instead of LIBRARY/songlist.txt")
+    p.add_argument("--clean", action="store_true", help="delete OUT_DISC first instead of updating it")
     p.add_argument("--return-every", type=int, metavar="K",
                    help="put a return panel on the song wheel after every K songs (0 = none; "
                         f"default {RETURN_EVERY_DEFAULT} when the disc has more than {RETAIL_SONGS} songs)")
@@ -346,6 +630,11 @@ def main():
     p = sub.add_parser("list")
     p.add_argument("library")
     p.set_defaults(fn=cmd_list)
+    p = sub.add_parser("dedupe")
+    p.add_argument("library")
+    p.add_argument("--prefer", default=",".join(PREFER),
+                   help="folder name prefixes, best first (default: %(default)s)")
+    p.set_defaults(fn=cmd_dedupe)
     a = ap.parse_args()
     a.fn(a)
 
