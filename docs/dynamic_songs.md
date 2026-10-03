@@ -21,6 +21,7 @@ ending song, then the tutorial. At boot the mod counts the `SONGNAME` entries an
 | Freestyle music menu | 36-entry array inside the object | array moved to the end of a larger allocation |
 | Challenge course | 32-entry array inside the object, unrolled shuffle | array at the end of a larger allocation, loop shuffle |
 | Song wheel | spacing and speed for 34 panels | exact spacing; angles stretched so neighbours keep the retail spacing, far panels park at the back and are not drawn; speed scaled |
+| Scrolling | one panel per ~17 frames | same for the first steps, then 2x, 4x and 6x while the player keeps scrolling the same way (wheels longer than retail only) |
 | Play-count ranking | 6 × 32 fixed table of every song | the 32 most played of N |
 | Stream paths | 54 fixed strings | `stream/score/NN.dsp` built from the id (NN = song index + 1) |
 | Save data | one `0x3998`-byte block with tables for 32 songs | 8 such blocks ("pages") back to back; song s lives in page s / 32, slot s % 32 |

@@ -145,3 +145,7 @@
     LOAD_SONGS r7, 2
 @ 8004EFEC: li r7, 0x22
     LOAD_SONGS r7, 2
+
+# --- fn_8004ACD8 (wheel input): wrapped in songs.c so long wheels speed up
+# while the player keeps scrolling
+@rename fn_8004ACD8 orig_fn_8004ACD8

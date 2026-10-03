@@ -975,7 +975,101 @@ def test_wheel_layout_many():
                 check(drew == want, f"N={n}: {draw} {'draws' if want else 'skips'} a panel that is {'near the cursor' if want else 'parked'}")
 
 
-EXTRA += [test_many_songs_modes, test_many_songs_wheel, test_many_songs_records, test_wheel_layout_many]
+SCROLL_ALLOW = {"fn_8004A70C", "fn_8004ACD8", "orig_fn_8004ACD8", "fn_8004ADBC", "fn_8004AE0C", "fn_8004B104",
+                "fn_8004A174", "fn_80042C60", "fn_800757B8", "fn_80075850", "fn_8004B388"}
+
+
+def drive_wheel(g, this, inputs):
+    """Run the wheel's per-frame update with the given pad input per frame
+    (0 none, 1 left, 2 right); returns the cursor position after each frame."""
+    e = g.e
+    pad0 = e.call("fn_80068268") + 0x30
+    cur = [0]
+    e.hook("fn_80069A10", lambda e: e.ret(cur[0] if e.r[3] == pad0 else 0))
+    trace = []
+    for i in inputs:
+        cur[0] = i
+        e.call("fn_8004A70C", this)
+        trace.append((e.r32(this + 0x104), e.r32(this + 0xfc)))
+    return trace
+
+
+def fake_vtable(e, this):
+    vt = e.malloc(0x100)
+    for i in range(0x40):
+        e.w32(vt + 4 * i, 0x80001000 + 4 * i)
+    e.w32(this + 0xf4, vt)
+
+
+def test_wheel_scroll():
+    """Scrolling: unchanged on a retail-size wheel, accelerating on a long one."""
+    hold = [2] * 120 + [0] * 30 + [1] * 120 + [0] * 30
+    # retail-size wheel: retail and mod must move identically
+    p = wheel_pair(55)
+    p.allow |= SCROLL_ALLOW
+    outs = []
+    for g in p.games:
+        e = g.e
+        for i, name in enumerate(("fn_80068268",)):
+            e.hook(name, lambda e, a=0x81700000: e.ret(a))
+        this = e.malloc(0x18c)
+        e.call("fn_80042304", this, 3, 0, 0, 34)
+        e.call("fn_800424EC", this)
+        fake_vtable(e, this)
+        e.w32(this + 0xfc, 0)
+        g.log.clear()
+        tr = drive_wheel(g, this, hold)
+        angles = e.r32(this + 0x110)
+        outs.append((tr, [e.r32(angles + 4 * k) for k in range(34)], e.r32(this + 0x144)))
+    check(outs[0] == outs[1], "34-panel wheel: holding left/right moves the cursor exactly as in retail")
+    steps = len({i for i, (c, s) in enumerate(outs[0][0][:120]) if i and c != outs[0][0][i - 1][0]})
+    p.same_log("34-panel wheel scrolling")
+
+    for n in (106, 200):
+        m = Modded(n, allow=SCROLL_ALLOW)
+        e = m.e
+        count = n + 2
+        this = e.malloc(0x18c)
+        e.call("fn_80042304", this, 3, 0, 0, count)
+        e.call("fn_800424EC", this, max_steps=400_000_000)
+        fake_vtable(e, this)
+        e.w32(this + 0xfc, 0)
+        base = e.r32(this + 0x144)
+        start = e.r32(this + 0x104)
+        angles = e.r32(this + 0x110)
+
+        def at_rest():
+            cur = e.r32(this + 0x104)
+            return e.r32(this + 0xfc) in (0, 1) and e.r32(angles + 4 * cur) == 0
+
+        # hold right for 4 seconds
+        tr = drive_wheel(m.g, this, [2] * 240 + [0] * 40)
+        moved = (tr[-1][0] - start) % count
+        check(moved >= 3 * steps * 2 and at_rest(),
+              f"N={n}: holding right for 4 s moves {moved} songs (retail pace: {steps * 2}) and stops on a panel")
+        check(e.r32(this + 0x144) == base, f"N={n}: speed is back to normal after the run")
+        first = [i for i, (c, s) in enumerate(tr) if i and c != tr[i - 1][0]][:3]
+        check(first[1] - first[0] >= 12, f"N={n}: the first steps of a run are at the retail pace ({first[1] - first[0]} frames)")
+        # single presses with pauses never accelerate
+        before = e.r32(this + 0x104)
+        tr = drive_wheel(m.g, this, ([1] + [0] * 45) * 6)
+        check((before - tr[-1][0]) % count == 6 and at_rest() and e.r32(this + 0x144) == base,
+              f"N={n}: six separate presses move six songs at normal speed")
+        # a full turn in each direction comes back to the same panel
+        before = e.r32(this + 0x104)
+        tr = drive_wheel(m.g, this, [2] * 2000)
+        seen = {c for c, s in tr}
+        check(len(seen) == count, f"N={n}: holding right visits every one of the {count} panels")
+        # reversing direction starts a new run
+        drive_wheel(m.g, this, [0] * 40)
+        tr = drive_wheel(m.g, this, [2] * 100 + [1] * 20)
+        rev = [i for i, (c, s) in enumerate(tr) if i > 100 and c != tr[i - 1][0]]
+        check(len(rev) <= 2, f"N={n}: reversing direction drops back to the normal pace")
+        drive_wheel(m.g, this, [0] * 60)
+        check(at_rest(), f"N={n}: wheel at rest and aligned after mixed input")
+
+
+EXTRA += [test_many_songs_modes, test_many_songs_wheel, test_many_songs_records, test_wheel_layout_many, test_wheel_scroll]
 
 
 # ---- built discs ----------------------------------------------------------------------

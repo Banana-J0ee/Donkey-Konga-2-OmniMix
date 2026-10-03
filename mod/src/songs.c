@@ -278,6 +278,57 @@ int mod_WheelSpeed(int count)
     return speed;
 }
 
+/*
+ * Scrolling a long list one panel at a time at the retail pace takes far too
+ * long, so the wheel speeds up while the player keeps scrolling in the same
+ * direction (holding the stick, or drumming without a pause).
+ *
+ * Replaces fn_8004ACD8, which the wheel calls on every frame it is at rest:
+ * it reads the pads and returns 2 or 3 (having set up one step of rotation)
+ * or the current state when nothing is pressed.
+ */
+extern int orig_fn_8004ACD8(u8 *list);
+
+#define SCROLL_KEEP_FRAMES 15 /* rest frames after which the run is over */
+
+static u8 *sScrollList;
+static s32 sScrollDir, sScrollRun, sScrollRest;
+
+int fn_8004ACD8(u8 *list)
+{
+    int state = orig_fn_8004ACD8(list);
+    int count = *(s32 *)(list + 0x114);
+
+    if (count <= WHEEL_RETAIL_PANELS)
+        return state;
+
+    if (state == 2 || state == 3) { /* a step starts */
+        int base = mod_WheelSpeed(count);
+        int step = 0x10000 / count;
+        int mult, speed;
+
+        if (list == sScrollList && state == sScrollDir && sScrollRest <= SCROLL_KEEP_FRAMES)
+            sScrollRun++;
+        else
+            sScrollRun = 0;
+        sScrollList = list;
+        sScrollDir = state;
+        sScrollRest = 0;
+
+        mult = sScrollRun < 2 ? 1 : sScrollRun < 5 ? 2 : sScrollRun < 10 ? 4 : 6;
+        speed = base * mult;
+        if (speed > step)
+            speed = step;
+        *(s32 *)(list + 0x144) = speed;
+    } else if (list == sScrollList && sScrollRest <= SCROLL_KEEP_FRAMES) {
+        /* the run is over: back to the normal speed for anything else that
+         * turns the wheel */
+        if (++sScrollRest > SCROLL_KEEP_FRAMES)
+            *(s32 *)(list + 0x144) = mod_WheelSpeed(count);
+    }
+    return state;
+}
+
 /* ---- play count ranking screen -------------------------------------------- */
 
 extern int fn_8003BDD4(int mode, int song); /* play count of a song in a mode */
