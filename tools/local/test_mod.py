@@ -91,6 +91,9 @@ class Game:
             e.ret(self.bundle if name == "SongInfo" else self.other_bundle(name))
         e.hook("fn_8006ABD8", find_bundle)
         self.others = {}
+        # files on the "disc": only what a test puts here (path -> entry number lookup, -1 = missing)
+        self.disc_files = set()
+        e.hook("fn_8005884C", lambda e: e.ret(0x100 if e.cstr(e.r[3]) in self.disc_files else 0xFFFFFFFF))
 
     def other_bundle(self, name):
         # the other resource files come straight from the disc (US text where there is one)

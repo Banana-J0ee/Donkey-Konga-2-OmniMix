@@ -2,18 +2,18 @@
 
 A mod of **Donkey Konga 2 (USA, GameCube, `GY2E01`)** whose song list is no longer fixed at 32 songs.
 The game reads its song table from the disc at boot, so songs from the other Donkey Konga discs —
-or your own — can be put on one disc.
+or your own — can be put on one disc. The stages (the 3D backgrounds) of Donkey Konga 3 come along too.
 
-With all seven discs as sources the result is **175 different songs** on one ISO:
+With all seven discs as sources the result is **175 different songs and 20 stages** on one ISO:
 
-| Disc | Game ID | Songs it adds |
+| Disc | Game ID | What it adds |
 |---|---|---|
-| Donkey Konga 2 (USA) — the base | GY2E01 | 32 |
-| Donkey Konga 2 (Europe) | GY2P01 | 19 |
-| Donkey Konga 3 (Japan) | GY3J01 | 51 |
-| Donkey Konga (USA) | GKGE01 | 33 |
-| Donkey Konga (Europe) | GKGP01 | 14 |
-| Donkey Konga (Japan) | GKGJ01 | 26 |
+| Donkey Konga 2 (USA) — the base | GY2E01 | 32 songs, 12 stages |
+| Donkey Konga 2 (Europe) | GY2P01 | 19 songs |
+| Donkey Konga 3 (Japan) | GY3J01 | 51 songs, 8 stages |
+| Donkey Konga (USA) | GKGE01 | 33 songs |
+| Donkey Konga (Europe) | GKGP01 | 14 songs |
+| Donkey Konga (Japan) | GKGJ01 | 26 songs |
 | Donkey Konga 2 (Japan) | GY2J01 | not supported yet (its song table is inside its executable) |
 
 Songs that are the same recording on several discs are included once.
@@ -29,6 +29,10 @@ build a disc from files you extract yourself.
   work with any number of songs.
 - Long song wheels scroll faster the longer you keep scrolling, and can have a "return" panel after
   every few songs so you never have to scroll to the end to leave.
+- The stage list is longer: the four seasons of Donkey Konga 3, each from both sides of its
+  revolving stages, join the random pick and the Freestyle stage menu when they are on the disc.
+- Those stages move as they do in Donkey Konga 3: the props dance once per bar of the song, and the
+  revolving stages turn round when a player's gauge passes the clear line and every 16 bars.
 - The save file is separate from the retail game's (`DONKEY KONGA 2 SONGMOD`, 31 blocks). Retail
   saves are not read or touched.
 - A disc with the stock 32 songs and no return panels behaves like the retail game.
@@ -38,6 +42,12 @@ build a disc from files you extract yourself.
 The game logic is tested by running the patched and the retail executable side by side in a PowerPC
 interpreter (`tools/local/test_mod.py`). On Dolphin, builds up to 108 songs have been played; the
 175-song build with Donkey Konga 1 songs is new. Not yet confirmed on real hardware.
+
+The Donkey Konga 3 stages have been played on Dolphin in their first, unmoving form. The animated
+form (props, turning stages) is new: the part of the mod that plays it has only run in the
+interpreter, where what it hands to the game's drawing code is checked against the scene files and
+drawn with the preview renderer (`tools/preview/`). If it misbehaves in the game, `songtool.py
+stages ... --static` makes the unmoving stages again.
 
 Known gaps are listed at the end of `docs/dynamic_songs.md`.
 
@@ -92,6 +102,16 @@ every build needs. Keep the prefixes as shown: they decide which copy of a dupli
 Each song becomes a folder in `library/`, and `library/songlist.txt` lists what goes on the disc, in
 game order. After every import the list is checked for duplicates.
 
+Importing Donkey Konga 3 also converts its stages into `library/_stages/`. This runs the animation
+code of Donkey Konga 3's own executable (`discs/dk3jp/sys/main.dol`) in an interpreter to read the
+props' animations, which takes a minute or two. To convert only the stages, for a library made before
+stages were supported or before they were animated:
+
+```
+python tools/songs/songtool.py stages discs/dk3jp library            # animated
+python tools/songs/songtool.py stages discs/dk3jp library --static   # unmoving, one model per stage
+```
+
 ### 4. Build the disc
 
 ```
@@ -109,6 +129,10 @@ game's settings but uses its own save file.
 - **Return panels:** `--return-every 5` puts a return panel after every 5 songs on the song wheel and
   in the shop. `--return-every 0` turns them off. Without the option, discs with more than 32 songs
   get one every 5 songs.
+- **Stages:** the stages in `library/_stages` go on the disc; `--no-stages` leaves them out, and
+  the game then uses its own twelve. `python tools/preview/stage_preview.py library/_stages/SPRING
+  spring.png` draws a stage without the game (needs numpy, Pillow and a C compiler); `--bar` and
+  `--turn` show an animated stage at other moments.
 - **Duplicates:** `python tools/songs/songtool.py dedupe library` compares the audio of every song and
   keeps one of each recording. Dropped songs stay in the library and appear in `songlist.txt` as
   `#duplicate name ...` lines. To keep a song the check would drop, write `# keep` after its name.
@@ -147,6 +171,8 @@ python tools/local/test_mod.py [-v] [name ...]
 - `docs/dynamic_songs.md` — how the mod works, the save layout, the limits found along the way.
 - `docs/chart_formats.md` — the chart and audio formats of Donkey Konga 1 and 2, and how one is
   converted to the other.
+- `docs/stage_formats.md` — the stage, model and texture formats, how a Donkey Konga 3 stage becomes
+  a Donkey Konga 2 one, the scene player that animates it, and the stage list.
 - `docs/GY2E01_notes.md` — notes on the game's executable.
 
 ## Credits

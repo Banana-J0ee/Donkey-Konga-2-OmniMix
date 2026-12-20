@@ -261,8 +261,11 @@ def test_adlib_menu_list():
             e.call("fn_800081D8", this)
             count = e.r32(this + 0x278)
             ids = [e.r32(this + list_off + 4 * i) for i in range(count)]
-            rest = e.read(this, 0x27c) + e.read(this + 0x30c, 0x360 - 0x30c)
-            outs.append((count, ids, rest))
+            # the stage list (0x310 in retail) sits where the music list used to be in the mod
+            stage_off = 0x310 if g is p.o else 0x27c
+            stages = [e.r32(this + stage_off + 4 * i) for i in range(e.r32(this + 0x30c))]
+            rest = e.read(this, 0x27c) + e.read(this + 0x30c, 4) + e.read(this + 0x340, 0x20)
+            outs.append((count, ids, stages, rest))
         check(outs[0] == outs[1], f"Adlib music menu (ending unlocked={d2}, memo count={cb:#x}): same {outs[0][0]} entries {outs[0][1][-5:]}")
         p.same_log("Adlib music menu")
 
@@ -1204,6 +1207,20 @@ def test_built_discs():
               f"({checked} chart lookups){' MISSING ' + str(sorted(set(missing))[:5]) if missing else ''}")
         longest = max(len(e.cstr(e.call("fn_8006A700", g.bundle, e.put_cstr("FILENAME"), i))) for i in range(n + 2))
         check(6 + longest + 3 + 4 < 0x40, f"{disc}: chart paths fit the game's 64-byte buffer (longest name {longest})")
+        # stages: what the mod offers must be complete on the disc and have a name in the Freestyle menu
+        haikei = os.path.join(disc, "files", "HAIKEI")
+        for d in os.listdir(haikei):
+            for f in os.listdir(os.path.join(haikei, d)):
+                g.disc_files.add(f"HAIKEI/{d}/{f}")
+        all_names = RETAIL_STAGES + EXTRA_STAGES
+        offered = [s for s in range(20) if e.call("mod_StageOnDisc", s)]
+        on_disc = [s for s, name in enumerate(all_names) if os.path.isdir(os.path.join(haikei, name))]
+        check(offered == on_disc and offered[:12] == list(range(12)), f"{disc}: the mod offers the {len(offered)} stages on the disc")
+        adlib = g.make_bundle(open(os.path.join(disc, "files", "Resource", "Adlib_us.res"), "rb").read())
+        first = e.call("fn_8006A824", adlib, e.put_cstr("BGNAME"))
+        titles = [e.cstr(e.call("fn_8006A7C0", adlib, first + s)) for s in offered]
+        check(all(titles) and len(set(titles)) == len(titles) and titles[11] == "Rumbly Peak" and max(map(len, titles)) <= 25,
+              f"{disc}: every stage has a Freestyle menu name ({', '.join(titles[12:]) or 'retail names only'})")
     check(found, "a built disc is available to check (../discs/stock or ../discs/all)")
 
 
@@ -1340,3 +1357,967 @@ def midi_reference(data):
 
 
 EXTRA += [test_dk1_charts]
+
+
+# ---- stages ------------------------------------------------------------------------------
+
+RETAIL_STAGES = ["SEA", "SEA2", "TOWN", "TOWN2", "PARK", "PARK2", "JUNGLE", "JUNGLE2", "HONEY", "HONEY2", "SNOW", "SNOW2"]
+EXTRA_STAGES = ["SPRING", "SPRING2", "SUMMER", "SUMMER2", "AUTUMN", "AUTUMN2", "WINTER", "WINTER2"]
+STAGE_FILES = ["model_00.nut", "model_00.nud", "camera.gyc", "setting.txt"]
+
+
+def stage_paths(e):
+    base = e.sym("lbl_80141C80")
+    return [e.cstr(base + off) for off in (0x260, 0x280, 0x2a0, 0x2c0)]
+
+
+def stage_hooks(g):
+    """fn_80018AB0 asks the file manager for sizes and starts reads; give it harmless answers."""
+    g.e.hook("fn_80058164", lambda e: e.ret(0x100))
+    g.e.hook("fn_8005892C", lambda e: e.ret(0))
+    g.e.hook("fn_8005822C", lambda e: e.ret(0))
+
+
+def put_stages_on_disc(g, names):
+    for n in names:
+        for f in STAGE_FILES:
+            g.disc_files.add(f"HAIKEI/{n}/{f}")
+
+
+def test_stage_pick():
+    """The random stage of a song and the stage folder paths, retail against mod."""
+    p = Pair(77)
+    for g in p.games:
+        stage_hooks(g)
+    rows = []
+    for g in p.games:
+        e = g.e
+        this = e.malloc(0x400)
+        out = []
+        for i in range(400):
+            mode = (0, 1, 2, 3, 0, 0, 2, 1, 3, 3)[i % 10]
+            e.call("fn_80018844", this, mode, 7)
+            out.append((e.r32(e.sym("lbl_801BE928")), e.r32(e.sym("lbl_801BCF80"))))
+        e.call("fn_80018844", this, 0xFFFFFFFF, 5)
+        out.append(e.r32(e.sym("lbl_801BE928")))
+        rows.append(out)
+    check(rows[0] == rows[1], "400 random stage picks and an explicit one: same stages in both builds")
+    check(sorted({s for s, _ in rows[1][:400]}) == list(range(12)) and rows[1][400] == 5, "all twelve retail stages come up")
+    p.same_log("stage pick")
+    for fn in ("fn_80018AB0", "fn_80019148"):
+        paths = []
+        for g in p.games:
+            e = g.e
+            this = e.malloc(0x400)
+            out = []
+            for stage in range(12):
+                if fn == "fn_80018AB0":
+                    e.w32(e.sym("lbl_801BE928"), stage)
+                    e.call(fn, this)
+                else:
+                    e.call(fn, this, stage)
+                out.append(stage_paths(e))
+            paths.append(out)
+        want = [[f"HAIKEI/{n}/{f}" for f in STAGE_FILES] for n in RETAIL_STAGES]
+        check(paths[0] == paths[1] == want, f"{fn}: stage file paths of the twelve retail stages are the same in both builds")
+        p.same_log(fn)
+
+
+def test_stage_list():
+    """The mod's longer stage list: only themes whose files are on the disc are offered."""
+    for present, themes in (((), 6), (EXTRA_STAGES, 10), (EXTRA_STAGES[2:4], 7), (EXTRA_STAGES[:1] + EXTRA_STAGES[4:], 7)):
+        g = Game(MOD_ELF, None, 5)
+        e = g.e
+        e.call("mod_InitSongs")
+        p = Pair.__new__(Pair); p.games = [g]; p.allow = ALLOW | {"fn_8000858C", "fn_8006DC64", "fn_8006DD90"}; p._install(g)
+        for i, name in enumerate(("fn_8006FBCC", "fn_80068268", "fn_80058D14", "fn_80058DAC", "fn_8006E6EC")):
+            e.hook(name, lambda e, a=0x81700000 + i * 0x2000: e.ret(a))
+        stage_hooks(g)
+        put_stages_on_disc(g, present)
+        if present and len(present) % 2:
+            g.disc_files.discard(f"HAIKEI/{present[-1]}/camera.gyc")       # an incomplete stage folder
+        def complete(n):
+            return all(f"HAIKEI/{n}/{f}" in g.disc_files for f in STAGE_FILES)
+        offered = list(range(6)) + [6 + t for t in range(4) if complete(EXTRA_STAGES[2 * t]) and complete(EXTRA_STAGES[2 * t + 1])]
+        check(len(offered) == themes, f"test setup: {themes} themes expected")
+        this = e.malloc(0x400)
+        picks = []
+        for i in range(1500):
+            mode = i % 4
+            e.call("fn_80018844", this, mode, 0)
+            s = e.r32(e.sym("lbl_801BE928"))
+            picks.append(s)
+            if s % 2 != (1 if mode in (1, 2) else 0):
+                check(False, f"mode {mode} picked stage {s}")
+                break
+        seen = sorted({s // 2 for s in picks})
+        check(seen == offered, f"{len(present)} extra stage folders on the disc: themes picked {seen}")
+        check(all(a // 2 != b // 2 for a, b in zip(picks, picks[1:])) , "no theme twice in a row")
+        counts = [sum(1 for s in picks if s // 2 == t) for t in offered]
+        check(min(counts) > 1500 / len(offered) * 0.7, f"picks are spread evenly ({counts})")
+        # folder paths of every stage in the list, and nothing written past the 32-byte path buffers
+        base = e.sym("lbl_80141C80")
+        e.write(base + 0x2e0, b"\xA5" * 0x20)
+        ok = True
+        for stage, name in enumerate(RETAIL_STAGES + EXTRA_STAGES):
+            e.w32(e.sym("lbl_801BE928"), stage)
+            e.call("fn_80018AB0", this)
+            a = stage_paths(e)
+            e.call("fn_80019148", this, (stage + 3) % 20)
+            e.call("fn_80019148", this, stage)
+            ok &= a == stage_paths(e) == [f"HAIKEI/{name}/{f}" for f in STAGE_FILES] and all(len(x) < 0x20 for x in a)
+        check(ok and e.read(base + 0x2e0, 0x20) == b"\xA5" * 0x20, "paths of all twenty stage folders are built and fit their buffers")
+        # Freestyle stage menu
+        obj, data = new_save(g)
+        for cb in (0, 0x1d):
+            e.w8(data + 0xcb, cb)
+            size = 0x360 + 4 * 36
+            menu = e.malloc(size + 0x40)
+            e.write(menu + size, b"\xA5" * 0x40)
+            e.call("fn_800081D8", menu)
+            count = e.r32(menu + 0x30c)
+            got = [e.r32(menu + 0x27c + 4 * i) for i in range(count)]
+            want = [s for t in offered for s in (t * 2, t * 2 + 1) if s % 2 == 0 or cb >= 0x1d]
+            check(got == want, f"Freestyle stage menu ({'all' if cb else 'first'} stages unlocked): {got}")
+            check(got[e.r32(menu + 0x170)] == 6, "Freestyle starts on the jungle stage")
+            check(e.read(menu + size, 0x40) == b"\xA5" * 0x40 and count <= 36 and e.read(menu + 0x310, 0x38) == bytes(0x38),
+                  "stage menu stays inside the old music list's space")
+        g.log.clear()
+
+
+EXTRA += [test_stage_pick, test_stage_list]
+
+
+# ---- stage files through the game's own loaders -----------------------------------------------
+
+def load_file(e, path, align=0x20):
+    data = open(path, "rb").read()
+    a = e.malloc(len(data) + 2 * align)
+    a = (a + align - 1) & ~(align - 1)
+    e.write(a, data)
+    return a, data
+
+
+def check_model(e, nud, raw, moving=()):
+    """A model file in memory at `nud` goes through the game's loader (fn_800767C8 turns the file's
+    offsets into pointers) and is then walked the way the game will: -> (meshes, triangles,
+    texture ids, problems). moving: meshes whose vertices the mod rewrites every frame."""
+    import math
+    size = len(raw)
+    scroll = {}      # file offset of a texture-scroll block -> its two periods, before loading
+    n = struct.unpack(">H", raw[10:12])[0]
+    for i in range(n):
+        r = raw[0x20 + i * 0x80:0xa0 + i * 0x80]
+        for k in range(r[0x1b]):
+            mo = struct.unpack(">I", r[0x20:0x24])[0] + k * 0x20
+            ext = struct.unpack(">I", raw[mo + 0x14:mo + 0x18])[0]
+            if ext:
+                scroll[ext] = struct.unpack(">2f", raw[ext + 4:ext + 12])
+    bad = []
+    if e.call("fn_800767C8", nud) != 0:
+        bad.append("loader result")
+    tex_ids = set()
+    tris = 0
+    for i in range(n):
+        m = nud + 0x20 + i * 0x80
+        def inside(p, length, what, i=i):
+            if not (nud + 0x20 + n * 0x80 <= p and p + length <= nud + size):
+                bad.append((i, what, hex(p - nud)))
+        nuv, nmat = e.r8(m + 0x1a), e.r8(m + 0x1b)
+        vtype = e.r32(m + 0x14)
+        if vtype != 0x80000083 or e.r32(m + 0x24) != 0:
+            bad.append((i, "vertex type", hex(vtype)))
+        dl, dl_size = e.r32(m + 0x58), e.r32(m + 0x5c)
+        inside(dl, dl_size, "display list")
+        if dl % 0x20 or dl_size % 0x20:
+            bad.append((i, "display list alignment"))
+        npos, nnrm, ncol = e.r16(m + 0x64), e.r16(m + 0x6c), e.r16(m + 0x74)
+        inside(e.r32(m + 0x60), 12 * npos, "positions")
+        if nnrm: inside(e.r32(m + 0x68), 12 * nnrm, "normals")
+        if ncol: inside(e.r32(m + 0x70), 4 * ncol, "colours")
+        counts = [npos] + ([nnrm] if nnrm else []) + [ncol]
+        for k in range(nuv):
+            t = e.r32(m + 0x1c) + 8 * k
+            inside(t, 8, "uv table")
+            inside(e.r32(t), 8 * e.r16(t + 4), "uvs")
+            counts.append(e.r16(t + 4))
+        if e.r8(m + 0x19):
+            inside(e.r32(m + 0x78), e.r16(m + 0x7c), "material buffer")
+            if e.r16(m + 0x7c) != 0x140 or any(e.read(e.r32(m + 0x78), 0x140)):
+                bad.append((i, "material buffer contents"))
+            if i in moving:
+                # with a material buffer the game caches the vertex array pointers on first use
+                bad.append((i, "a moving mesh with a material buffer"))
+        for k in range(nmat):
+            mat = e.r32(m + 0x20) + 0x20 * k
+            inside(mat, 0x20, "material")
+            tex_ids.add(e.r32(mat + 4))
+            ext = e.r32(mat + 0x14)
+            if ext:
+                inside(ext, 0x18, "scroll block")
+                want = scroll.get(ext - nud)
+                got = struct.unpack(">2f", e.read(ext + 4, 8))
+                for w, v in zip(want or (), got):
+                    # the loader replaces each speed by 300 / speed, once
+                    if abs(w) >= 1e-6 and abs(v - 300.0 / w) > abs(v) * 1e-5:
+                        bad.append((i, "scroll block fixed up twice or not at all", w, v))
+        # walk the display list as the GX would: every index must be inside its array
+        d = e.read(dl, dl_size)
+        p = 0
+        cols = len(counts)
+        hi = [0] * cols
+        while p < len(d):
+            if d[p] == 0:
+                p += 1
+                continue
+            if d[p] & 0xF8 not in (0x80, 0x90, 0x98, 0xA0) or d[p] & 7:
+                bad.append((i, "display list command", hex(d[p])))
+                break
+            cnt = struct.unpack(">H", d[p + 1:p + 3])[0]
+            v = struct.unpack(">%dH" % (cnt * cols), d[p + 3:p + 3 + 2 * cnt * cols])
+            for c in range(cols):
+                hi[c] = max(hi[c], max(v[c::cols]))
+            p += 3 + 2 * cnt * cols
+            tris += cnt - 2 if d[p - 1 - 2 * cnt * cols - 2] & 0xF8 != 0x90 else cnt // 3
+        if any(h >= c for h, c in zip(hi, counts)):
+            bad.append((i, "vertex index out of range", hi, counts))
+        # bounding sphere contains the vertices (the game culls by it); moving ones: see test_dk3_scenes
+        if i not in moving:
+            cx, cy, cz, cr = struct.unpack(">4f", e.read(m, 16))
+            pts = struct.unpack(">%df" % (3 * npos), e.read(e.r32(m + 0x60), 12 * npos))
+            far = max(math.dist((cx, cy, cz), pts[j:j + 3]) for j in range(0, len(pts), 3))
+            if far > cr * 1.0001:
+                bad.append((i, "bounding sphere too small", far, cr))
+    return n, tris, tex_ids, bad
+
+
+def check_stage_folder(g, folder, label, in_order=False):
+    """Run the game's loaders over one stage folder: the model's pointer fix-up, the texture
+    pack's header parser, the settings parser and the camera playback. A model with a scene
+    description: every model in it. -> fog function, view angle, the scene (or None)"""
+    import os
+    e = g.e
+    nud, raw = load_file(e, os.path.join(folder, "model_00.nud"))
+    scene = None
+    if struct.unpack(">I", raw[12:16])[0]:
+        scene = SceneFile(raw)
+        n, tris, tex_ids, bad = check_model(e, nud, raw[:scene.offset])
+        ok = scene.magic == b"DKSC" and scene.version == 1 and scene.offset + scene.size == len(raw) and scene.offset % 0x20 == 0
+        placed = [0] * len(scene.models)
+        for model, parent, flags, before, after in scene.nodes:
+            placed[model] += 1
+        for k, off in enumerate(scene.models):
+            sub = scene.data[off:]
+            sub = sub[:struct.unpack(">I", sub[4:8])[0]]
+            moving = {mesh for model, _, _, meshes in scene.props if model == k for mesh, _, _ in meshes}
+            n2, tris2, ids2, bad2 = check_model(e, nud + scene.offset + off, sub, moving)
+            ok &= off % 0x20 == 0 and sub[:4] == b"NUDC" and placed[k] > 0
+            n += n2 * placed[k]
+            tris += tris2 * placed[k]
+            tex_ids |= ids2
+            bad += [(f"model {k}",) + (b if isinstance(b, tuple) else (b,)) for b in bad2]
+        check(ok and not bad, f"{label}: the backdrop and the scene's {len(scene.models)} models load in the game's loader; as placed, "
+              f"{n} meshes, {tris} triangles{' BAD ' + str(bad[:4]) if bad else ''}")
+    else:
+        n, tris, tex_ids, bad = check_model(e, nud, raw)
+        check(not bad, f"{label}: model loads in the game's loader, {n} meshes, {tris} triangles{' BAD ' + str(bad[:4]) if bad else ''}")
+    # --- textures: count and ids as the game reads them
+    nut, raw = load_file(e, os.path.join(folder, "model_00.nut"))
+    count = e.call("fn_800866D0", nut)
+    ids = []
+    p = nut + (0x10 if any(raw[0x10:0x20]) else 0x20)
+    for i in range(count if count < 0x8000 else 0):
+        ids.append(e.call("fn_80086934", p))
+        p += e.r32(p)
+    good = count == len(ids) and p == nut + len(raw) and tex_ids <= set(ids)
+    good &= sorted(ids) == list(range(len(ids)))      # numbered from 0, like the game's own stages
+    if in_order:
+        good &= ids == sorted(ids)
+    check(good, f"{label}: texture pack has {count} textures, the model uses {len(tex_ids)} of them")
+    # --- settings, read with the game's parser
+    txt, raw = load_file(e, os.path.join(folder, "setting.txt"))
+    e.w8(txt + len(raw), 0)
+    this = e.malloc(0x400)
+    e.w32(this + 0x204, txt)
+    def setting(key, word):
+        return e.cstr(e.call("fn_8001975C", this, 0, e.put_cstr(key), word))
+    fog = e.call("fn_80019938", this, e.put_cstr(setting("fog-function", 1)))
+    angle = setting("v-angle", 1)
+    return fog, angle, scene
+
+
+MATRIX_FNS = {"fn_800743BC", "fn_80074818", "fn_800748F8", "fn_80074AD8", "fn_80074CB4", "fn_80074E94", "fn_800748B0",
+              "fn_80074420", "fn_800757B8", "fn_80075850", "fn_800744B4", "fn_80074868"}
+
+
+def game_view_matrix(g, folder, frame):
+    """Let the game's stage object (fn_800193B8) play camera.gyc up to `frame` and return the view
+    matrix it builds, as 16 floats (rows; translation in the last row)."""
+    import os
+    e = g.e
+    cam, raw = load_file(e, os.path.join(folder, "camera.gyc"))
+    this = e.malloc(0x400)
+    e.w8(this + 0x17c, 1); e.w8(this + 0x150, 1)
+    e.w32(this + 0x174, len(raw) // 24); e.w32(this + 0x178, cam)
+    e.write(this + 0x180, struct.pack(">f", frame - 0.5)); e.write(this + 0x184, struct.pack(">f", 0.5))
+    e.call("fn_800193B8", this)
+    return struct.unpack(">f", e.read(this + 0x180, 4))[0], struct.unpack(">16f", e.read(this + 0x190, 64))
+
+
+def test_dk3_stages():
+    """Stage folders converted from Donkey Konga 3 (and, for comparison, the game's own)."""
+    import os, glob, math
+    g = Game(MOD_ELF)
+    e = g.e
+    p = Pair.__new__(Pair); p.games = [g]; p.allow = ALLOW | MATRIX_FNS | {"fn_8007A46C", "fn_800D84D0"}; p._install(g)
+    e.allow_wild = True
+    e.hook("fn_8006E6EC", lambda e, a=e.malloc(0x2000): e.ret(a))
+    for name in ("HONEY", "TOWN", "SEA2", "JUNGLE"):
+        fog, angle, _ = check_stage_folder(g, f"orig/GY2E01/files/HAIKEI/{name}", f"retail {name}")
+    check(fog == 0xFFFFFFFF and angle == "52.3", "retail JUNGLE: fog off, view angle 52.3 (settings parser)")
+    found = 0
+    for root in ("../discs/all/files/HAIKEI", "../stages_anim_lib/_stages", "../stages_static_lib/_stages"):
+        if not os.path.isdir(root):
+            continue
+        for name in EXTRA_STAGES:
+            folder = os.path.join(root, name)
+            if not os.path.isdir(folder):
+                continue
+            found += 1
+            fog, angle, scene = check_stage_folder(g, folder, f"{root}/{name}", in_order=True)
+            check(fog == 0xFFFFFFFF and angle == "30.0", f"{root}/{name}: fog off, view angle 30")
+            cam = open(os.path.join(folder, "camera.gyc"), "rb").read()
+            v = struct.unpack(">%df" % (len(cam) // 4), cam)
+            xs = v[0::6]
+            frames = len(xs)
+            # an animated stage has Donkey Konga 3's camera path; an unmoving one stops short of the ends
+            reach = 59.0 if scene else 56.0
+            check(len(cam) == 10800 * 24 and not any(v[i] for i in range(len(v)) if i % 6) and
+                  max(abs(a - b) for a, b in zip(xs, xs[1:] + xs[:1])) < 0.03 and abs(max(xs) - reach) < 1e-4 and abs(min(xs) + reach) < 1e-4
+                  and abs(xs[0] + reach) < 1e-4 and abs(xs[5400] - reach) < 1e-4 and all(abs(xs[i] - xs[-i]) < 1e-4 for i in range(1, 5400, 7)),
+                  f"{root}/{name}: camera path is {frames} frames (six minutes), along x to +-{max(xs):.0f} and back the same way")
+            good = True
+            for frame in (0.5, 1800.0, 2345.5, frames - 1.0, frames - 0.5):
+                now, m = game_view_matrix(g, folder, frame)
+                i = int(frame)
+                x = xs[i] + (xs[(i + 1) % frames] - xs[i]) * (frame - i)
+                want = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, 0, 0, 1)
+                good &= now == frame and max(abs(a - b) for a, b in zip(m, want)) < 1e-4
+            _, m = game_view_matrix(g, folder, float(frames))      # the end of the file wraps to its start
+            good &= abs(m[12] + xs[0]) < 1e-4
+            check(good, f"{root}/{name}: played by the game, the camera looks straight down -z from (x, 0, 0)")
+    check(found >= 8, f"converted stage folders checked: {found}")
+
+
+EXTRA += [test_dk3_stages]
+
+
+# ---- animated stages (mod/src/scene_fp.c) ------------------------------------------------------
+
+SCENE_ID = 0x444B5300
+
+
+def scene_game(real_loader=False):
+    """The mod, with the engine's model list, its draw call, the allocator and the cache flush
+    replaced by recorders. Matrix functions are the game's own."""
+    g = Game(MOD_ELF)
+    e = g.e
+    g.models, g.draws, g.flushes, g.removed, g.freed, g.buffers = {}, [], [], [], [], []
+    g.fail_alloc = -1
+
+    def register(e):
+        ptr, mid = e.r[3], e.r[4]
+        if mid in g.models:
+            return e.ret(0)
+        if real_loader:
+            assert e.call("fn_800767C8", ptr) == 0
+        else:       # the loader's job, as far as these tests need it: positions offset -> pointer
+            for i in range(e.r16(ptr + 10)):
+                e.w32(ptr + 0x80 + i * 0x80, ptr + e.r32(ptr + 0x80 + i * 0x80))
+        g.models[mid] = ptr
+        e.ret(1)
+
+    def remove(e):
+        g.removed.append(e.r[3])
+        g.models.pop(e.r[3], None)
+        e.ret()
+
+    def alloc(e):
+        if len(g.buffers) == g.fail_alloc:
+            g.fail_alloc = -1
+            return e.ret(0)
+        size = e.r[3]
+        a = e.malloc(size + 0x40)
+        e.write(a, b"\xEE" * (size + 0x40))
+        g.buffers.append((a + 0x20, size))
+        e.ret(a + 0x20)
+
+    def draw(e):
+        g.draws.append((e.r[3], struct.unpack(">16f", e.read(e.sym("lbl_8014C960"), 64))))
+        e.ret()
+    e.hook("fn_80076DB8", register)
+    e.hook("fn_80076E68", remove)
+    e.hook("fn_800845BC", alloc)
+    e.hook("fn_80084694", lambda e: (g.freed.append(e.r[3]), e.ret())[1])
+    e.hook("fn_8007804C", draw)
+    e.hook("DCFlushRange", lambda e: (g.flushes.append((e.r[3], e.r[4])), e.ret())[1])
+    e.hook("fn_800D6368", lambda e: e.ret())
+    g.stack = e.malloc(0x40 * 32)
+    e.w32(e.sym("lbl_801BEAE4"), g.stack)
+    e.w32(e.sym("lbl_801BEADC"), 32)
+    g.current = tuple(float(i * 0.5 - 2) for i in range(16))
+    e.write(e.sym("lbl_8014C960"), struct.pack(">16f", *g.current))
+    return g
+
+
+def scene_frame(g, model_id=0):
+    """One mod_SceneDraw: -> the draw calls as (model id, current matrix)"""
+    e = g.e
+    del g.draws[:], g.flushes[:]
+    e.call("mod_SceneDraw", model_id, max_steps=400_000_000)
+    ok = e.r32(e.sym("lbl_801BEAE4")) == g.stack and e.r32(e.sym("lbl_801BEADC")) == 32
+    ok &= struct.unpack(">16f", e.read(e.sym("lbl_8014C960"), 64)) == g.current
+    check(ok, "scene: the engine's current matrix and matrix stack are as before after a frame") if not ok else None
+    return list(g.draws)
+
+
+class SceneFile:
+    """A scene description (docs/stage_formats.md), read independently of the mod and the converter."""
+
+    def __init__(self, raw):
+        self.offset = off = struct.unpack(">I", raw[12:16])[0]
+        a = self.data = raw[off:]
+        self.magic = a[:4]
+        self.version, self.flags, nmodels, nnodes, nprops, self.frames = struct.unpack(">6H", a[4:16])
+        mt, nt, pt, self.size = struct.unpack(">4I", a[16:32])
+        self.models = [struct.unpack(">I", a[mt + 8 * i:mt + 8 * i + 4])[0] for i in range(nmodels)]
+        self.nodes = []
+        for i in range(nnodes):
+            r = a[nt + 0x60 * i:nt + 0x60 * i + 0x60]
+            model, parent, flags = struct.unpack(">HhH", r[:6])
+            f = struct.unpack(">21f", r[8:0x5c])
+            self.nodes.append((model, parent, flags, f[:9], f[9:]))
+        self.props = []
+        for i in range(nprops):
+            model, joints, nmesh, _, mats, table = struct.unpack(">4H2I", a[pt + 0x10 * i:pt + 0x10 * i + 0x10])
+            meshes = [struct.unpack(">HHI", a[table + 0x10 * k:table + 0x10 * k + 8]) for k in range(nmesh)]
+            self.props.append((model, joints, mats, meshes))
+
+    def rest(self, model, mesh):
+        m = self.models[model]
+        rec = m + 0x20 + 0x80 * mesh
+        pos, n = struct.unpack(">IH", self.data[rec + 0x60:rec + 0x66])
+        return struct.unpack(">%df" % (3 * n), self.data[m + pos:m + pos + 12 * n])
+
+    def skinned(self, prop, k, frame):
+        """vertices of the prop's k-th moving mesh in animation frame `frame`"""
+        model, joints, mats, meshes = self.props[prop]
+        mesh, verts, inf = meshes[k]
+        a = self.data
+        mt = struct.unpack(">%df" % (12 * joints), a[mats + frame * joints * 48:mats + (frame + 1) * joints * 48])
+        rest = self.rest(model, mesh)
+        out = []
+        for v in range(verts):
+            j = a[inf + 20 * v:inf + 20 * v + 4]
+            w = struct.unpack(">4f", a[inf + 20 * v + 4:inf + 20 * v + 20])
+            x, y, z = rest[3 * v:3 * v + 3]
+            p = [0.0, 0.0, 0.0]
+            for q in range(4):
+                if w[q] != 0.0 or q == 0:
+                    m = mt[12 * j[q]:12 * j[q] + 12]
+                    for c in range(3):
+                        p[c] += w[q] * (x * m[c] + y * m[3 + c] + z * m[6 + c] + m[9 + c])
+            out += p
+        return out
+
+    def world(self, turn):
+        """every node's matrix (16 floats, rows, translation last) with the turntables turned by pi * turn"""
+        import math
+        c, s = math.cos(math.pi * turn), math.sin(math.pi * turn)
+        roty = (c, 0, -s, 0, 1, 0, s, 0, c)
+
+        def mul(a, b):
+            return [sum(a[i * 3 + k] * b[k * 3 + j] for k in range(3)) for i in range(3) for j in range(3)]
+        out = []
+        for model, parent, flags, before, after in self.nodes:
+            rot = mul(mul(before, roty), after[:9]) if flags & 1 else list(after[:9])
+            t = list(after[9:])
+            if parent >= 0:
+                p = out[parent]
+                pr, pt = p[0:3] + p[4:7] + p[8:11], p[12:15]
+                t = [sum(t[k] * pr[k * 3 + j] for k in range(3)) + pt[j] for j in range(3)]
+                rot = mul(rot, pr)
+            out.append(rot[0:3] + [0.0] + rot[3:6] + [0.0] + rot[6:9] + [0.0] + t + [1.0])
+        return out
+
+
+def close(a, b, tol=1e-4):
+    return len(a) == len(b) and all(abs(x - y) <= tol * max(1.0, abs(x), abs(y)) for x, y in zip(a, b))
+
+
+def tiny_scene(flags=0, frames=8, version=1, nodes=None, rng=None):
+    """A small made-up stage file: an empty model with a scene of two models, five nodes and two props."""
+    rng = rng or random.Random(5)
+
+    def model(meshes):
+        out = bytearray(0x20 + 0x80 * len(meshes))
+        for i, verts in enumerate(meshes):
+            struct.pack_into(">IH", out, 0x20 + 0x80 * i + 0x60, len(out), len(verts) // 3)
+            out += struct.pack(">%df" % len(verts), *verts)
+            out += bytes(-len(out) % 0x20)
+        struct.pack_into(">4sIHH", out, 0, b"NUDC", len(out), 0x0403, len(meshes))
+        return bytes(out)
+
+    def verts(n):
+        return [rng.uniform(-3, 3) for _ in range(3 * n)]
+
+    def rot():      # some 3x3 with scale and shear
+        return [rng.uniform(-1.5, 1.5) for _ in range(9)]
+    models = [model([verts(5)]), model([verts(4), verts(7), verts(3)])]
+    if nodes is None:
+        nodes = [(0, -1, 0), (1, -1, 1), (0, 1, 0), (1, 2, 1), (0, -1, 1)]
+    props = [(1, 3, [(1, 7), (2, 3)]), (0, 2, [(0, 5)])]     # model, joints, [(mesh, vertices)]
+    body = bytearray()
+
+    def put(blob, align=4):
+        body.extend(bytes(-len(body) % align))
+        body.extend(blob)
+        return 0x20 + len(body) - len(blob)
+    mt = put(bytes(8 * len(models)))
+    nt = put(bytes(0x60 * len(nodes)))
+    pt = put(bytes(0x10 * len(props)))
+    for i, m in enumerate(models):
+        struct.pack_into(">I", body, mt - 0x20 + 8 * i, put(m, 0x20))
+    for i, (m, parent, fl) in enumerate(nodes):
+        struct.pack_into(">HhH2x21f", body, nt - 0x20 + 0x60 * i, m, parent, fl, *(rot() + rot() + [rng.uniform(-9, 9) for _ in range(3)]))
+    for i, (m, joints, meshes) in enumerate(props):
+        mats = put(struct.pack(">%df" % (12 * joints * frames), *[rng.uniform(-2, 2) for _ in range(12 * joints * frames)]))
+        table = put(bytes(0x10 * len(meshes)))
+        for k, (mesh, n) in enumerate(meshes):
+            inf = b""
+            for v in range(n):
+                w = [rng.random(), rng.choice([0.0, rng.random()]), rng.choice([0.0, rng.random()]), 0.0]
+                j = [rng.randrange(joints) if x or q == 0 else 0 for q, x in enumerate(w)]
+                inf += struct.pack(">4B4f", *(j + [x / sum(w) for x in w]))
+            struct.pack_into(">HHI", body, table - 0x20 + 0x10 * k, mesh, n, put(inf))
+        struct.pack_into(">4H2I", body, pt - 0x20 + 0x10 * i, m, joints, len(meshes), 0, mats, table)
+    body.extend(bytes(-len(body) % 0x20))
+    head = struct.pack(">4s6H4I", b"DKSC", version, flags, len(models), len(nodes), len(props), frames, mt, nt, pt, 0x20 + len(body))
+    return struct.pack(">4sIHHI16x", b"NUDC", 0x20, 0x0403, 0, 0x20) + head + bytes(body)
+
+
+def scene_load(g, raw):
+    e = g.e
+    nud = (e.malloc(len(raw) + 0x40) + 0x1F) & ~0x1F
+    e.write(nud, raw)
+    stage = e.malloc(0x400)
+    e.w32(stage + 0x16c, nud)
+    e.call("mod_SceneLoad", stage, max_steps=100_000_000)
+    return stage, nud
+
+
+def fake_score(e, tpq=480, quarter=500000):
+    """A chart player with a one-entry tempo map; mod_SongPosition reads the clock at +0x15c."""
+    score, m, ent = e.malloc(0x200), e.malloc(0x20), e.malloc(0x18)
+    e.write(ent, struct.pack(">6I", 0, 0, quarter, 0, 0, 0))
+    e.w32(m + 4, tpq); e.w32(m + 0x10, 1); e.w32(m + 0x14, ent)
+    e.w32(score + 0xb8, m); e.w32(score + 0x168, tpq)
+    e.w32(score + 0x16c, 4 * tpq); e.w32(score + 0x170, 4 * quarter); e.w32(score + 0x174, 4 * quarter)
+    return score
+
+
+def test_scene_player():
+    """The scene player on a small made-up scene: placement, turning, skinning, loading and unloading."""
+    g = scene_game()
+    e = g.e
+    raw = tiny_scene()
+    sc = SceneFile(raw)
+    stage, nud = scene_load(g, raw)
+    base = nud + sc.offset
+    check(g.models == {SCENE_ID + i: base + o for i, o in enumerate(sc.models)}, "scene: its two models are registered with the engine")
+    check([s for _, s in g.buffers] == [2 * 96, 2 * 64, 2 * 64], "scene: two vertex buffers per moving mesh are allocated")
+    check(e.r32(e.sym("gStageClear")) == 0, "scene: loading resets the clear flag")
+
+    def moving():      # (prop, k, mesh record in memory, its two buffers)
+        out, n = [], 0
+        for p, (model, joints, mats, meshes) in enumerate(sc.props):
+            for k, (mesh, verts, inf) in enumerate(meshes):
+                a, size = g.buffers[n]
+                out.append((p, k, base + sc.models[model] + 0x20 + 0x80 * mesh, verts, (a, a + size // 2)))
+                n += 1
+        return out
+
+    def frame_ok(draws, turn, anim, flip, what):
+        want = [(7, g.current)] + [(SCENE_ID + n[0], w) for n, w in zip(sc.nodes, sc.world(turn))]
+        ok = [d[0] for d in draws] == [w[0] for w in want] and all(close(d[1], w[1]) for d, w in zip(draws, want))
+        fl = []
+        for p, k, rec, verts, bufs in moving():
+            ptr = e.r32(rec + 0x60)
+            ok &= ptr == bufs[flip]
+            ok &= close(struct.unpack(">%df" % (3 * verts), e.read(ptr, 12 * verts)), sc.skinned(p, k, anim))
+            fl.append((ptr, 12 * verts))
+        ok &= g.flushes == fl
+        if not ok:
+            check(False, f"scene: {what}")
+        return ok
+
+    # no song: a bar is 120 frames, the eight animation frames are spread over it
+    good = True
+    for f in range(1, 250):
+        good &= frame_ok(scene_frame(g, 7), 0.0, (f % 120) * 8 // 120, f % 2, f"free-running frame {f}")
+    check(good, "scene: without a song the props go through their animation every 120 frames; every node is drawn "
+          "with its matrix; skinned vertices alternate between two flushed buffers")
+    check(all(e.read(a - 0x20, 0x20) == b"\xEE" * 0x20 and e.read(a + s, 0x20) == b"\xEE" * 0x20 for a, s in g.buffers),
+          "scene: nothing is written outside the vertex buffers")
+
+    # a player's gauge passes the clear line: half a turn in 60 frames, and back when the flag goes
+    e.w32(e.sym("gStageClear"), 1)
+    good, flip = True, 249 % 2
+    for f in range(1, 70):
+        flip ^= 1
+        good &= frame_ok(scene_frame(g, 7), min(f, 60) / 60, ((249 + f) % 120) * 8 // 120, flip, f"turning, frame {f}")
+    e.w32(e.sym("gStageClear"), 0)
+    for f in range(1, 70):
+        flip ^= 1
+        good &= frame_ok(scene_frame(g, 7), max(60 - f, 0) / 60, ((318 + f) % 120) * 8 // 120, flip, f"turning back, frame {f}")
+    check(good, "scene: the clear flag turns the turntables round in a second, and back")
+
+    # ... and every 16 bars: bar 16 starts at free-running frame 1920
+    done = 249 + 69 + 69
+    good = True
+    turn = 0
+    for f in range(done + 1, 3 * 1920 + 80):
+        flip ^= 1
+        want = (f // 1920) & 1
+        turn = min(turn + 1, 60) if want else max(turn - 1, 0)
+        d = scene_frame(g, 7)
+        if f % 1920 < 70 or f % 97 == 0:
+            good &= frame_ok(d, turn / 60, (f % 120) * 8 // 120, flip, f"frame {f}")
+    check(good and turn == 60, "scene: the turntables turn round every 16 bars")
+
+    # with a song playing the bar comes from its clock
+    score = fake_score(e)
+    good = True
+    for now, bar, phase in ((2000000, 0, 0.0), (2000000 + 125000, 0, 0.0625), (2000000 + 1999999, 0, 0.9999),
+                            (2000000 + 16 * 2000000 + 1500000, 16, 0.75), (2000000 + 31 * 2000000 + 250000, 31, 0.125),
+                            (2000000 + 32 * 2000000, 32, 0.0)):
+        e.w32(score + 0x15c, now)
+        e.w32(e.sym("gStageScore"), score)
+        e.w32(e.sym("gStageScoreFresh"), 1)
+        flip ^= 1
+        want = (bar // 16) & 1
+        turn = min(turn + 1, 60) if want else max(turn - 1, 0)
+        good &= frame_ok(scene_frame(g, 7), turn / 60, int(phase * 8), flip, f"song clock {now}")
+        good &= e.r32(e.sym("gStageScoreFresh")) == 0
+    # the clock stops (pause, end of the song): the bar carries on from where the song was
+    for f in range(1, 4):
+        flip ^= 1
+        turn = max(turn - 1, 0)
+        good &= frame_ok(scene_frame(g, 7), turn / 60, 0, flip, f"after the song, frame {f}")
+    check(good, "scene: with a song playing, animation frame and 16-bar turns follow the chart's clock")
+
+    # unloading
+    del g.removed[:], g.freed[:]
+    e.call("mod_SceneUnload", stage + 4)
+    check(not g.removed and not g.freed, "scene: another stage object's destructor leaves the scene alone")
+    e.call("mod_SceneUnload", stage)
+    check(g.removed == [SCENE_ID, SCENE_ID + 1] and g.freed == [a for a, _ in g.buffers] and not g.models,
+          "scene: unloading removes its models from the engine and frees the vertex buffers")
+    check(scene_frame(g, 7) == [(7, g.current)] and not g.flushes, "scene: after unloading only the stage model is drawn")
+    e.call("mod_SceneUnload", stage)
+    check(len(g.freed) == 3, "scene: unloading twice frees nothing twice")
+
+    # a stage that starts turned; loading while another scene is loaded replaces it
+    del g.buffers[:], g.removed[:], g.freed[:]
+    stage, nud = scene_load(g, raw)
+    first = [a for a, _ in g.buffers]
+    raw2 = tiny_scene(flags=1, frames=3, rng=random.Random(9))
+    sc = SceneFile(raw2)
+    stage2, nud2 = scene_load(g, raw2)
+    base = nud2 + sc.offset
+    check(g.freed == first and g.models == {SCENE_ID + i: base + o for i, o in enumerate(sc.models)},
+          "scene: loading another stage unloads the one before")
+    g.buffers = g.buffers[3:]
+    good = frame_ok(scene_frame(g, 7), 1.0, 0, 1, "turned stage, frame 1")
+    e.w32(e.sym("gStageClear"), 1)
+    for f in range(2, 64):
+        good &= frame_ok(scene_frame(g, 7), max(61 - f, 0) / 60, (f % 120) * 3 // 120, f % 2, f"turned stage, frame {f}")
+    check(good, "scene: a stage that starts turned round turns the other way when the clear flag is set")
+    e.call("mod_SceneUnload", stage2)
+
+    # files the player must leave alone
+    plain = struct.pack(">4sIHHI16x", b"NUDC", 0x20, 0x0403, 0, 0)
+    many = [(0, -1, 0)] * 193
+    for what, bad in (("no scene description", plain), ("an unknown version", tiny_scene(version=2)),
+                      ("no animation frames", tiny_scene(frames=0)), ("too many nodes", tiny_scene(nodes=many)),
+                      ("a wrong signature", raw.replace(b"DKSC", b"DKSX"))):
+        del g.buffers[:], g.removed[:]
+        st, _ = scene_load(g, bad)
+        check(not g.models and not g.buffers and scene_frame(g, 3) == [(3, g.current)], f"scene: a model with {what} is an ordinary stage")
+    ok = scene_load(g, tiny_scene(nodes=many[:192]))[0]
+    check(len(scene_frame(g, 3)) == 193, "scene: 192 nodes are drawn")
+    e.call("mod_SceneUnload", ok)
+
+    # out of memory while loading
+    del g.buffers[:], g.removed[:], g.freed[:]
+    g.fail_alloc = 2
+    st, _ = scene_load(g, raw)
+    check(not g.models and g.freed == [a for a, _ in g.buffers] and len(g.buffers) == 2 and scene_frame(g, 3) == [(3, g.current)],
+          "scene: if a vertex buffer cannot be allocated the stage is drawn without its scene")
+
+
+def chart_score(g, data, players=1):
+    e = g.e
+    buf = e.malloc(len(data) + 16)
+    e.write(buf, data)
+    score = e.malloc(0x200)
+    e.call("fn_80023E44", score)
+    e.w32(score + 0x9c, buf)
+    e.w32(score + 0x10, players)
+    return score if e.call("fn_800241B8", score, max_steps=200_000_000) == 1 else 0
+
+
+def midi_tempo_map(data):
+    """-> ticks per quarter note, [(tick, microseconds per quarter)], ticks of the first bar"""
+    div = struct.unpack(">H", data[12:14])[0]
+    ln = struct.unpack(">I", data[18:22])[0]
+    t, i, tick, tempos, bar = data[22:22 + ln], 0, 0, [], None
+    while i < len(t):
+        d = 0
+        while True:
+            c = t[i]; i += 1; d = d << 7 | c & 0x7F
+            if not c & 0x80:
+                break
+        tick += d
+        kind = t[i]
+        assert kind in (0xFF, 0xF0), "conductor track with channel events"
+        typ = t[i + 1] if kind == 0xFF else None
+        i += 2 if kind == 0xFF else 1
+        l = 0
+        while True:
+            c = t[i]; i += 1; l = l << 7 | c & 0x7F
+            if not c & 0x80:
+                break
+        if typ == 0x51:
+            tempos.append((tick, int.from_bytes(t[i:i + l], "big")))
+        elif typ == 0x58 and bar is None:
+            bar = t[i] * (div * 4 >> t[i + 1])
+        i += l
+    return div, tempos, bar
+
+
+def test_song_position():
+    """mod_SongPosition: bar and position in the bar from the chart player's clock, on real charts."""
+    import os, glob
+    g = Game(MOD_ELF)
+    e = g.e
+    e.allow_wild = True
+    e.hook("fn_800D6368", lambda e: e.ret())
+    charts = sorted(glob.glob("../library/*/1h.mid")) or sorted(glob.glob("orig/GY2E01/files/Score/*1h.mid"))
+    check(bool(charts), "charts are available to check (../library or the game's own)")
+    if not charts:
+        return
+    maps = {c: midi_tempo_map(open(c, "rb").read()) for c in charts}
+    busy = max(charts, key=lambda c: len(maps[c][1]))            # the chart with the most tempo changes
+    slow = max(charts, key=lambda c: max(u for _, u in maps[c][1]))
+    out_bar, out_phase = e.malloc(4), e.malloc(4)
+    for path in dict.fromkeys([charts[0], charts[len(charts) // 2], busy, slow]):
+        div, tempos, bar = maps[path]
+        score = chart_score(g, open(path, "rb").read())
+        name = os.path.basename(os.path.dirname(path)) or os.path.basename(path)
+        if not check_true(score and e.r32(score + 0x168) == div and e.r32(score + 0x16c) == bar, f"{name}: the game reads the chart"):
+            continue
+        lead, audio = e.r32(score + 0x170), e.r32(score + 0x174)
+
+        def micros(tick):
+            t, last, us = 0, 0, 500000
+            for tk, u in tempos:
+                if tk >= tick and tk != 0:
+                    break
+                t += (tk - last) * us
+                last, us = tk, u
+            return (t + (tick - last) * us) // div
+        end = max(tempos[-1][0] + 8 * div, 100 * 4 * div)
+        ticks = [bar + k * div // 3 for k in range(0, 3 * (end - bar) // div, 7)] + [bar // 2, bar - 1, bar, bar + 1]
+        ticks += [tk + d for tk, _ in tempos for d in (-1, 0, 1, div) if tk + d > 0]
+        worst, bad = 0.0, 0
+        for tick in ticks:
+            now = micros(tick) + audio - lead
+            if now < 0:
+                continue
+            e.w32(score + 0x15c, now)
+            ok = e.call("mod_SongPosition", score, out_bar, out_phase)
+            got = e.r32(out_bar) * 4 * div + struct.unpack(">f", e.read(out_phase, 4))[0] * 4 * div
+            want = tick - bar if tick >= bar else (tick - bar) % (4 * div)
+            err = abs(got - want)
+            if tick < bar:
+                err = min(err, 4 * div - err)
+            worst = max(worst, err)
+            bad += ok != 1
+        check(bad == 0 and worst < 1.5, f"{name}: position in the song at {len(ticks)} points, {len(tempos)} tempo changes, "
+              f"slowest quarter note {max(u for _, u in tempos) / 1e6:.2f} s (worst {worst:.2f} ticks of {div} per quarter)")
+        e.w32(score + 0x15c, 0)
+        check(audio <= lead or e.call("mod_SongPosition", score, out_bar, out_phase) in (0, 1), f"{name}: clock at zero")
+    # things that are not a chart player
+    blank = e.malloc(0x200)
+    e.write(blank, bytes(0x200))
+    e.w32(out_bar, 0x1234)
+    res = [e.call("mod_SongPosition", p, out_bar, out_phase) for p in (0, 3, 0x7FFF0000, blank)]
+    e.w32(blank + 0x168, 480); e.w32(blank + 0xb8, 0x12345679)
+    res.append(e.call("mod_SongPosition", blank, out_bar, out_phase))
+    check(res == [0] * 5 and e.r32(out_bar) == 0x1234, "no chart player, an empty one, a bad tempo map pointer: no position")
+
+
+def check_true(cond, msg):
+    check(cond, msg)
+    return bool(cond)
+
+
+def test_scene_hooks():
+    """The game functions the scene player listens to behave as in the retail game."""
+    p = Pair(3)
+    rng = random.Random(11)
+    rows = []
+    for g in p.games:
+        e = g.e
+        obj = e.malloc(0x200)
+        out = []
+        r = random.Random(4)
+        for i in range(300):
+            now, step = r.randrange(1 << 31), r.randrange(40000)
+            e.w32(obj + 0x15c, now); e.w32(obj + 0x160, 0); e.w32(obj + 0x164, step)
+            e.call("fn_8002403C", obj, r.choice([0, 0, r.randrange(40000)]))
+            out.append(e.read(obj + 0x150, 0x30))
+        rows.append(out)
+    check(rows[0] == rows[1], "fn_8002403C: the chart clock advances as in the retail game")
+    m = p.m.e
+    check(m.r32(m.sym("gStageScore")) == obj and m.r32(m.sym("gStageScoreFresh")) == 1, "fn_8002403C: the mod remembers whose clock advanced")
+    rows, crossed = [], []
+    for g in p.games:
+        e = g.e
+        obj = e.malloc(0x200)
+        out = []
+        r = random.Random(8)
+        for i in range(600):
+            for off, v in ((0x16c, r.randrange(3)), (0x170, r.randrange(3)), (0x174, r.choice([0, 0, 0, 1])),
+                           (0x17c, r.randrange(11000)), (0x198, 0)):
+                e.w32(obj + off, v)
+            if g is p.m:
+                e.w32(e.sym("gStageClear"), 0)
+            state, level, gauge, delta = e.r32(obj + 0x16c), e.r32(obj + 0x170), e.r32(obj + 0x17c), r.randrange(-3000, 6000)
+            line = e.r32(e.sym("lbl_800DDCDC") + 4 * level)
+            # what the function does, read off its code: full gauge first, then the clear line
+            if e.r32(obj + 0x174) != 1 and state != 2 and gauge < 10000 <= gauge + delta:
+                state = 2
+            passes = e.r32(obj + 0x174) != 1 and state != 1 and gauge < line <= gauge + delta
+            e.call("fn_80021D7C", obj, delta)
+            out.append(e.read(obj + 0x160, 0x40))
+            if g is p.m:
+                crossed.append((e.r32(e.sym("gStageClear")), int(passes)))
+        rows.append(out)
+    check(rows[0] == rows[1], "fn_80021D7C: the gauge moves as in the retail game")
+    check(all(a == b for a, b in crossed) and 20 < sum(a for a, _ in crossed) < 580,
+          f"fn_80021D7C: the clear flag is set exactly when a gauge passes the clear line ({sum(a for a, _ in crossed)} of 600 calls)")
+    p.same_log("scene hooks")
+
+
+EXTRA += [test_scene_player, test_song_position, test_scene_hooks]
+
+
+def test_dk3_scenes():
+    """Animated stages converted from Donkey Konga 3: the scene description itself, and played by
+    the mod's scene player with the game's own model loader."""
+    import os, math
+    found = 0
+    for root in ("../discs/all/files/HAIKEI", "../stages_anim_lib/_stages"):
+        for name in EXTRA_STAGES:
+            path = os.path.join(root, name, "model_00.nud")
+            if not os.path.isfile(path):
+                continue
+            raw = open(path, "rb").read()
+            if not struct.unpack(">I", raw[12:16])[0]:
+                continue                                  # an unmoving stage
+            found += 1
+            label = f"{root}/{name}"
+            sc = SceneFile(raw)
+            a = sc.data
+            counts = []                                   # per model: vertices of each mesh
+            for off in sc.models:
+                n = struct.unpack(">H", a[off + 10:off + 12])[0]
+                counts.append([struct.unpack(">H", a[off + 0x20 + 0x80 * i + 0x64:off + 0x20 + 0x80 * i + 0x66])[0] for i in range(n)])
+            ok = sc.frames == 120 and sc.flags == (1 if name.endswith("2") else 0) and len(sc.nodes) <= 192
+            ok &= all(m < len(sc.models) and -1 <= parent < i and fl in (0, 1) for i, (m, parent, fl, _, _) in enumerate(sc.nodes))
+            ok &= sum(fl for _, _, fl, _, _ in sc.nodes) >= 10 and sum(len(p[3]) for p in sc.props) <= 64
+            moving = 0
+            for model, joints, mats, meshes in sc.props:
+                ok &= model < len(sc.models) and mats + 48 * joints * sc.frames <= sc.size
+                for mesh, verts, inf in meshes:
+                    ok &= mesh < len(counts[model]) and verts == counts[model][mesh] and inf + 20 * verts <= sc.size
+                    moving += verts
+                    for v in range(verts):
+                        j = a[inf + 20 * v:inf + 20 * v + 4]
+                        w = struct.unpack(">4f", a[inf + 20 * v + 4:inf + 20 * v + 20])
+                        ok &= abs(sum(w) - 1) < 2e-3 and min(w) >= 0 and all(q < joints for q in j)
+            check(ok, f"{label}: scene of {len(sc.models)} models, {len(sc.nodes)} placed ({sum(fl for _, _, fl, _, _ in sc.nodes)} "
+                  f"turning), {len(sc.props)} animated with {moving} moving vertices, 120 animation frames")
+            if name.endswith("2"):
+                # the second stage of a pair is the same scene, starting turned round
+                twin = open(os.path.join(root, name[:-1], "model_00.nud"), "rb").read()
+                flag = sc.offset + 7
+                check(len(twin) == len(raw) and twin[:flag] == raw[:flag] and twin[flag + 1:] == raw[flag + 1:] and
+                      open(os.path.join(root, name[:-1], "model_00.nut"), "rb").read() == open(os.path.join(root, name, "model_00.nut"), "rb").read(),
+                      f"{label}: the same files as {name[:-1]} but for the turned flag")
+            else:
+                # the engine leaves a mesh out when its sphere - centre moved by the node's matrix,
+                # radius as stored - is outside the view: wherever a node puts a mesh and whatever
+                # the animation frame, its vertices must be inside
+                frames = (0, 1, 2, 31, 47, 64, 88, 119)
+                pose = {}
+                for p, (model, joints, mats, meshes) in enumerate(sc.props):
+                    for k, (mesh, verts, inf) in enumerate(meshes):
+                        pose[(model, mesh)] = [sc.skinned(p, k, f) for f in frames]
+                worst, placed = 0.0, 0
+                for (model, parent, fl, _, _), w in zip(sc.nodes, sc.world(0.3)):
+                    off = sc.models[model]
+                    for mesh in range(len(counts[model])):
+                        cx, cy, cz, cr = struct.unpack(">4f", a[off + 0x20 + 0x80 * mesh:off + 0x30 + 0x80 * mesh])
+                        c = [cx * w[j] + cy * w[4 + j] + cz * w[8 + j] + w[12 + j] for j in range(3)]
+                        for pts in pose.get((model, mesh)) or [sc.rest(model, mesh)]:
+                            for i in range(0, len(pts), 3):
+                                x, y, z = pts[i:i + 3]
+                                d = math.dist(c, [x * w[j] + y * w[4 + j] + z * w[8 + j] + w[12 + j] for j in range(3)])
+                                worst = max(worst, d / cr)
+                            placed += len(pts) // 3
+                check(worst <= 1.0, f"{label}: every mesh stays inside the sphere the engine culls it by, wherever it is placed "
+                      f"and through its animation ({placed} vertex positions, fullest sphere {worst:.3f})")
+            # played by the mod
+            g = scene_game(real_loader=True)
+            e = g.e
+            e.allow_wild = True
+            stage, nud = scene_load(g, raw)
+            base = nud + sc.offset
+            ok = g.models == {SCENE_ID + i: base + o for i, o in enumerate(sc.models)} and len(g.buffers) == sum(len(p[3]) for p in sc.props)
+            start = float(sc.flags & 1)
+            for f in (1, 2):
+                if f == 2:
+                    e.w32(e.sym("gStageClear"), 1)
+                    start += (1 / 60) * (-1 if sc.flags & 1 else 1)
+                draws = scene_frame(g)
+                want = [(0, g.current)] + [(SCENE_ID + n[0], w) for n, w in zip(sc.nodes, sc.world(start))]
+                ok &= [d[0] for d in draws] == [w[0] for w in want] and all(close(d[1], w[1]) for d, w in zip(draws, want))
+                n = 0
+                for p, (model, joints, mats, meshes) in enumerate(sc.props):
+                    for k, (mesh, verts, inf) in enumerate(meshes):
+                        rec = base + sc.models[model] + 0x20 + 0x80 * mesh
+                        ptr = e.r32(rec + 0x60)
+                        buf, size = g.buffers[n]
+                        ok &= ptr == buf + (size // 2) * (f % 2) and g.flushes[n] == (ptr, 12 * verts) and e.r8(rec + 0x19) == 0
+                        ok &= close(struct.unpack(">%df" % (3 * verts), e.read(ptr, 12 * verts)), sc.skinned(p, k, f), 2e-4)
+                        n += 1
+            e.call("mod_SceneUnload", stage)
+            check(ok and not g.models, f"{label}: played by the mod - models registered through the game's loader, {len(sc.nodes)} nodes "
+                  "drawn with their matrices, moving vertices skinned for the animation frame, turntables start to turn")
+    check(found >= 8, f"animated stage folders checked: {found}")
+
+
+EXTRA += [test_dk3_scenes]

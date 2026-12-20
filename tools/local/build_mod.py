@@ -52,7 +52,10 @@ if not a.no_patches and a.patch_dir == "mod/patches":
         extra.append(o)
     for s in sorted(glob.glob("mod/src/*.c")):
         o = f"{src_obj}/{os.path.basename(s)[:-2]}.o"
-        subprocess.run(CC + ["-c", s, "-o", o], check=True)
+        # *_fp.c does real floating-point work and is compiled for the FPU; its functions are only
+        # entered at ordinary call sites, never from the float-preserving wrappers
+        cc = [a for a in CC if a != "-msoft-float"] if s.endswith("_fp.c") else CC
+        subprocess.run(cc + ["-c", s, "-o", o], check=True)
         extra.append(o)
 cmd = [sys.executable, "tools/local/gnu_link.py", "--version", V, "--obj-dir", obj_dir, "--mode", a.mode, "-o", out]
 if extra:

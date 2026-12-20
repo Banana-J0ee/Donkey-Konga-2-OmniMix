@@ -25,6 +25,7 @@ ending song, then the tutorial. At boot the mod counts the `SONGNAME` entries an
 | Scrolling | one panel per ~17 frames | same for the first steps, then 2x, 4x and 6x while the player keeps scrolling the same way (wheels longer than retail only) |
 | Play-count ranking | 6 × 32 fixed table of every song | the 32 most played of N |
 | Stream paths | 54 fixed strings | `stream/score/NN.dsp` built from the id (NN = song index + 1) |
+| Stages | 12 folder names, `rand() % 6` themes | 20 names; the themes whose files are on the disc (`docs/stage_formats.md`) |
 | Save data | one `0x3998`-byte block with tables for 32 songs | 8 such blocks ("pages") back to back; song s lives in page s / 32, slot s % 32 |
 
 Limit: 254 regular songs (some save counters are single bytes).
@@ -50,6 +51,9 @@ draw functions (`fn_80041FC4`, shop: `fn_80049274`) therefore skip panels flagge
 ## Source layout
 
 - `mod/src/songs.c` — song count, order tables, stream paths, wheel helpers, ranking screen.
+- `mod/src/stages.c` — stage list.
+- `mod/src/scene_fp.c` — player for animated stages (`docs/stage_formats.md`). Files named
+  `*_fp.c` are compiled with hardware floating point; the rest of the mod uses none.
 - `mod/src/save.c` — save paging: wrappers around the game's per-song accessors that swap
   the right page in, per-page initialisation and validation.
 - `mod/src/mod_macros.inc` — `LOAD_SONGS` / `CMPW_SONGS` used by the patches.
@@ -98,6 +102,8 @@ To add a custom song, make a folder with the same files and add its name to the 
 - Songs that ship with only some charts (21 DK3 songs have only the normal-difficulty ones)
   get the missing charts derived from the ones they have.
 - The builder also rewrites the "5 blocks" memory-card messages to "31 blocks".
+- Stages in `library/_stages` (converted from Donkey Konga 3 on import) are copied to
+  `files/HAIKEI/` and named in `Resource/Adlib*.res`; `--no-stages` leaves them out.
 - `--return-every K` writes `RETURN_EVERY=K` into SongInfo.res: the song wheel and the shop get
   an extra return panel after every K songs. Default: 5 on discs with more than 32 songs, none
   otherwise; `--return-every 0` turns it off.
@@ -130,6 +136,9 @@ ELFs with the allocator, resource manager and a few leaf functions hooked.
 - `tools/local/test_mod.py` — song table initialisation, stream paths, save paging.
 - `built_discs` in `test_diff.py` asks the patched code for every chart and stream of every
   song on a built disc and checks that the file exists.
+- `stage_pick`, `stage_list`, `dk3_stages` — the stage list, and the converted Donkey Konga 3
+  stages through the game's model, texture, settings and camera code (`docs/stage_formats.md`).
+- `scene_player`, `song_position`, `scene_hooks`, `dk3_scenes` — the player for animated stages.
 - `dk1_charts` runs charts converted from Donkey Konga 1 through the game's own chart parser
   and compares the notes, rolls and audio times it reads with what the converter intended.
 
@@ -150,5 +159,10 @@ python tools/local/test_mod.py [-v] [name ...]     # runs both files; names filt
   for the same engine, so this should play, but it has not been heard yet.
 - Donkey Konga 1 has no difficulty stars, prices or genres in a form that carries over; the import
   estimates stars from note density and sets a price from them.
+- The animated Donkey Konga 3 stages have not been seen in the game yet (the unmoving ones have, on
+  Dolphin). What is assumed about the engine, from reading it: a registered model can be drawn any
+  number of times per frame with different current matrices; a mesh without a material buffer reads
+  its vertex array pointer at every draw; a vertex array may live outside the model file.
+- While a song is paused the props keep moving to a two-second bar.
 - The list is shown in `songlist.txt` order; the retail game's hand-made order is not kept.
 - DK2 Japan songs need an extractor for the table in that disc's executable (as was done for DK1).

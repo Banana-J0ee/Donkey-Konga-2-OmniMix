@@ -1,0 +1,103 @@
+# Stages (the 3D background of a song). See mod/src/stages.c.
+
+# --- fn_80018844 (CGameBg constructor): random stage for a song. Retail:
+#       theme = rand() % 6, the next one if it equals the previous pick,
+#       stage = theme * 2 (+ 1 in modes 1 and 2)
+@ 80018928+34: bl fn_800D8280
+    mr r3, r31
+    bl mod_PickStage
+    stw r3, lbl_801BE928@sda21(r0)
+    b .L_800189B4
+
+# --- fn_80018AB0 (start loading a stage) and fn_80019148 (Freestyle: change
+# stage): the folder name came from a 12-entry table at lbl_800E2C80.
+@ 80018AEC: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80018B1C: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80018B4C: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80018B7C: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80019204: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80019234: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80019264: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+@ 80019294: addi r4, r29, 0x0
+    lis r4, gStageNames@ha
+    addi r4, r4, gStageNames@l
+
+# --- Freestyle settings object: the stage menu listed stages 0..11 in an
+# array at 0x310, which has room for 14 entries before the next field. The
+# list moves to 0x27c, the 36-entry array the music list used to occupy
+# (20_adlib.patch moved that one behind the object). The menu text of stage i
+# is the i-th BGNAME line of Adlib.res.
+# fn_800081D8: build the list
+@ 80008350: cmpwi r26, 0x6
+    mr r3, r26
+    bl mod_StageOnDisc
+    cmpwi r3, 0x0
+    beq .L_800083AC
+    cmpwi r26, 0x6
+@ 80008388: addi r0, r25, 0x310
+    addi r0, r25, 0x27c
+@ 8000839C: addi r0, r25, 0x310
+    addi r0, r25, 0x27c
+@ 800083B0: cmpwi r26, 0xc
+    cmpwi r26, 20
+# readers of the list
+@ 80005B04: lwz r0, 0x310(r3)
+    lwz r0, 0x27c(r3)
+@ 80006850: lwz r0, 0x310(r3)
+    lwz r0, 0x27c(r3)
+@ 8000687C: lwz r3, 0x310(r3)
+    lwz r3, 0x27c(r3)
+@ 800068AC: lwz r4, 0x310(r4)
+    lwz r4, 0x27c(r4)
+@ 800068D8: lwz r0, 0x310(r3)
+    lwz r0, 0x27c(r3)
+@ 80008EFC: lwz r0, 0x310(r4)
+    lwz r0, 0x27c(r4)
+
+# --- Animated stages (mod/src/scene_fp.c). A stage model may carry a scene description: more
+# models that the mod places, turns and animates every frame.
+# fn_80018C9C: the stage's files have arrived and its model is registered
+@ 80018E4C: lwz r0, 0x170(r31)
+    mr r3, r31
+    bl mod_SceneLoad
+    lwz r0, 0x170(r31)
+# fn_8001972C: draw the stage model
+@ 80019748: bl fn_8007804C
+    bl mod_SceneDraw
+# fn_800189D8 (destructor) and fn_80019148 (Freestyle: change stage): the model goes away
+@ 80018A20: li r3, 0x0
+    mr r3, r30
+    bl mod_SceneUnload
+    li r3, 0x0
+@ 800191BC: li r3, 0x0
+    mr r3, r30
+    bl mod_SceneUnload
+    li r3, 0x0
+
+# fn_8002403C: the chart player's clock advances - remember whose, for the props' beat
+@ 8002403C: lwz r0, 0x15c(r3)
+    lis r12, gStageScore@ha
+    stw r3, gStageScore@l(r12)
+    li r0, 0x1
+    lis r12, gStageScoreFresh@ha
+    stw r0, gStageScoreFresh@l(r12)
+    lwz r0, 0x15c(r3)
+# fn_80021D7C: a player's gauge passes the clear line (r0 = 1 here) - the turntables turn
+@ 80021DFC: stw r5, 0x198(r3)
+    lis r12, gStageClear@ha
+    stw r0, gStageClear@l(r12)
+    stw r5, 0x198(r3)

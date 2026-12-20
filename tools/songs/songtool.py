@@ -25,6 +25,15 @@ Commands:
             (see dk1.py).
         Songs whose title is already in the library are skipped. Afterwards
         songlist.txt is checked for duplicates (see dedupe).
+        A Donkey Konga 3 disc also gives eight stages (the 3D backgrounds):
+        they are converted into LIBRARY/_stages (see dk3stage.py), animated
+        as in Donkey Konga 3; --static-stages makes unmoving ones instead.
+
+    songtool.py stages DK3_DISC LIBRARY [--static] [--only spring,summer,autumn,winter]
+        Only convert the stages of a Donkey Konga 3 disc into LIBRARY/_stages.
+        Animated stages need the disc's sys/main.dol (its animation code is
+        run to read the props' animations) and take a minute or two; --static
+        bakes each stage into one unmoving model.
 
     songtool.py dedupe LIBRARY [--prefer us_,dk1us_,...]
         Find songs that are the same recording under different names (the
@@ -40,7 +49,8 @@ Commands:
         songlist.txt (or FILE), and optionally an ISO. An existing OUT_DISC is
         updated in place (--clean starts over). --return-every K puts
         an extra return panel on the song wheel after every K songs (default 5
-        on discs with more than 32 songs, 0 = none).
+        on discs with more than 32 songs, 0 = none). The stages in
+        LIBRARY/_stages are added to the disc unless --no-stages is given.
 
     songtool.py list LIBRARY
 
@@ -72,6 +82,9 @@ MAX_SONGS = 254
 RETAIL_SONGS = 32
 RETURN_EVERY_DEFAULT = 5
 SAVE_FILE_BLOCKS = 31  # 2 * 15 data blocks + 1 header block (see mod/src/mod.h)
+STAGE_DIR = "_stages"  # LIBRARY/_stages/<NAME>/: extra stages, in the game's own stage format
+STAGE_FILES = ["model_00.nud", "model_00.nut", "camera.gyc", "setting.txt"]
+RETAIL_STAGES = 12     # the game's own stages are numbers 0..11; the extra ones follow (mod/src/stages.c)
 
 
 # ---- SongInfo.res ------------------------------------------------------------
@@ -268,12 +281,52 @@ def finish_import(a, added, skipped, what):
     dedupe(a.library, PREFER, quiet=not a.verbose)
 
 
+def import_stages(disc, library, static=False, only=None):
+    """Donkey Konga 3: convert its stages into LIBRARY/_stages."""
+    import dk3stage
+    if not os.path.isdir(os.path.join(disc, "files", "haikei")):
+        return []
+    seasons = [s.strip().lower() for s in only.split(",")] if only else None
+    for s in seasons or ():
+        if s not in dk3stage.SEASONS:
+            sys.exit(f"--only: {s} is not one of {', '.join(dk3stage.SEASONS)}")
+    print(f"converting the stages of {disc}")
+    return dk3stage.convert(disc, os.path.join(library, STAGE_DIR), static=static, seasons=seasons)
+
+
+def library_stages(library):
+    """Extra stages that can go on a disc: [(folder name, menu name)], in the order the game lists
+    them. A theme is two stages, and only complete themes are used."""
+    import dk3stage
+    root = os.path.join(library, STAGE_DIR)
+    out = []
+    for i in range(0, len(dk3stage.ORDER), 2):
+        pair = dk3stage.ORDER[i:i + 2]
+        if all(os.path.isfile(os.path.join(root, n, f)) for n in pair for f in STAGE_FILES):
+            for n in pair:
+                title = n.title()
+                info = os.path.join(root, n, "stage.txt")
+                if os.path.isfile(info):
+                    title = dict(read_info(info)).get("NAME", title.encode()).decode("ascii", "replace").strip()
+                out.append((n, title))
+    return out
+
+
+def cmd_stages(a):
+    os.makedirs(a.library, exist_ok=True)
+    if not import_stages(a.disc, a.library, a.static, a.only):
+        sys.exit(f"{a.disc}: no Donkey Konga 3 stages (files/haikei/*.pac) found")
+
+
 def cmd_import(a):
     disc = a.disc
     os.makedirs(a.library, exist_ok=True)
     info_path = os.path.join(disc, "files", "Resource", "SongInfo.res")
     if os.path.exists(info_path):
-        return import_dk2(a, info_path)
+        import_dk2(a, info_path)
+        if not a.no_stages:
+            import_stages(disc, a.library, a.static_stages)
+        return
     if os.path.isdir(os.path.join(disc, "files", "Game", "Sheet", "Solo")):
         return import_dk1(a)
     sys.exit(f"{disc}: neither a Donkey Konga 2/3 disc (files/Resource/SongInfo.res) nor a Donkey Konga 1 disc "
@@ -476,6 +529,8 @@ def cmd_list(a):
     unlisted = [d for d in song_dirs(a.library) if d not in names]
     if unlisted:
         print(f"not in songlist.txt (will not be built): {', '.join(unlisted)}")
+    for n, title in library_stages(a.library):
+        print(f"stage {n:8s} {title}")
 
 
 def cmd_build(a):
@@ -600,10 +655,36 @@ def cmd_build(a):
             if new != data:
                 open(p, "wb").write(new)
 
+    # extra stages. The executable knows their folder names and uses the ones it finds on the disc;
+    # the Freestyle menu takes the name of stage i from the i-th BGNAME line of Adlib.res.
+    import dk3stage
+    stages = [] if a.no_stages else library_stages(a.library)
+    haikei = os.path.join(out, "files", "HAIKEI")
+    for name, _ in stages:
+        os.makedirs(os.path.join(haikei, name), exist_ok=True)
+        for f in STAGE_FILES:
+            put_file(os.path.join(a.library, STAGE_DIR, name, f), os.path.join(haikei, name, f))
+    for name in dk3stage.ORDER:      # left over from an earlier build
+        if name not in dict(stages) and os.path.isdir(os.path.join(haikei, name)):
+            shutil.rmtree(os.path.join(haikei, name), ignore_errors=True)
+            if os.path.isdir(os.path.join(haikei, name)):
+                sys.exit(f"{os.path.join(haikei, name)} could not be removed; build into a new folder")
+    titles = dict(stages)
+    for f in os.listdir(res_dir):
+        if re.fullmatch(r"Adlib(_\w+)?\.res", f):
+            # from the base disc again: an updated output folder may already carry added lines
+            lines = open(os.path.join(base, "files", "Resource", f), "rb").read().split(b"\r\n")
+            last = max((i for i, l in enumerate(lines) if l.startswith(b"BGNAME%d=" % (RETAIL_STAGES - 1))), default=None)
+            if stages and last is not None:
+                lines[last + 1:last + 1] = [b"BGNAME%d=%s" % (RETAIL_STAGES + i, titles.get(name, name).encode("ascii"))
+                                            for i, name in enumerate(dk3stage.ORDER)]
+            put_bytes(b"\r\n".join(lines), os.path.join(res_dir, f))
+
     if a.dol:
         put_bytes(open(a.dol, "rb").read(), os.path.join(out, "sys", "main.dol"))
     print(f"built {out}: {n} songs + ending + tutorial, {derived} charts derived, "
-          + (f"return panel every {every} songs" if every else "no extra return panels"))
+          + (f"return panel every {every} songs" if every else "no extra return panels")
+          + (f", {len(stages)} extra stages" if stages else ""))
     if a.iso:
         import build_iso
         build_iso.build(out, a.iso)
@@ -616,8 +697,15 @@ def main():
     p.add_argument("disc"); p.add_argument("library")
     p.add_argument("--prefix", required=True)
     p.add_argument("--base", action="store_true")
+    p.add_argument("--no-stages", action="store_true", help="Donkey Konga 3: do not convert the stages")
+    p.add_argument("--static-stages", action="store_true", help="Donkey Konga 3: convert the stages without their animation")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=cmd_import)
+    p = sub.add_parser("stages")
+    p.add_argument("disc"); p.add_argument("library")
+    p.add_argument("--static", action="store_true", help="unmoving stages: every model baked into one")
+    p.add_argument("--only", help="seasons to convert, comma separated (default: all four)")
+    p.set_defaults(fn=cmd_stages)
     p = sub.add_parser("build")
     p.add_argument("base_disc"); p.add_argument("library"); p.add_argument("out_disc")
     p.add_argument("--dol"); p.add_argument("--iso")
@@ -626,6 +714,7 @@ def main():
     p.add_argument("--return-every", type=int, metavar="K",
                    help="put a return panel on the song wheel after every K songs (0 = none; "
                         f"default {RETURN_EVERY_DEFAULT} when the disc has more than {RETAIL_SONGS} songs)")
+    p.add_argument("--no-stages", action="store_true", help="leave out the stages in LIBRARY/_stages")
     p.set_defaults(fn=cmd_build)
     p = sub.add_parser("list")
     p.add_argument("library")
