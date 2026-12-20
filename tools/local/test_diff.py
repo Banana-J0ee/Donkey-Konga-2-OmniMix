@@ -2742,3 +2742,115 @@ def test_badge_files():
 
 
 EXTRA += [test_badge_files]
+
+
+# ---- reopening the song wheel where it was left ---------------------------------------------------
+
+# with the panel base constructors run for real: they set the "can be chosen" flag
+REOPEN_ALLOW = {"fn_8004AE5C", "fn_8004AF38", "orig_fn_8004AF38", "fn_8004B0E0", "fn_8004B064", "fn_8004B104",
+                "fn_8004BE2C", "fn_8003B8CC", "fn_80059598", "fn_8004BCB0", "fn_80041DAC"}
+
+
+def test_wheel_reopen():
+    """The menus remember each list's cursor and reopen it there. Retail moves the cursor off a
+    return panel; with return panels along the wheel the mod keeps it on the one that was taken."""
+    # stock list, no extra return panels: exactly the retail behaviour
+    p = Pair(71, allow=WHEEL_ALLOW | SCROLL_ALLOW | REOPEN_ALLOW)
+    use_retail_order(p.m)
+    outs = []
+    for g in p.games:
+        e = g.e
+        e.allow_wild = True
+        obj, data = new_save(g)
+        randomise_save(g, data, random.Random(5), 0.5)
+        cfg = e.malloc(0x1100)
+        e.hook("fn_8006FE54", lambda e, cfg=cfg: e.ret(cfg))
+    p.sync_heap()
+    for g in p.games:
+        e = g.e
+        rows = []
+        for typ, a, b in ((3, 0, 0), (3, 1, 2), (8, 0, 0)):
+            this = e.malloc(0x18c)
+            e.call("fn_80042304", this, typ, a, b, 34)
+            e.call("fn_800424EC", this)
+            panels = e.r32(this + 0x10c)
+            rows.append([(e.r32(e.r32(panels + 4 * k) + 0x10c) >> 31, e.r32(e.r32(panels + 4 * k) + 0x110) == e.r32(this + 0x158))
+                         for k in range(34)])
+            for pos in range(34):
+                rows.append(e.call("fn_8004AF38", this, pos))
+            for k in (3, 11, 20):                     # some songs that cannot be chosen
+                q = e.r32(panels + 4 * k)
+                e.w32(q + 0x10c, e.r32(q + 0x10c) & 0x7FFFFFFF)
+            for pos in range(34):
+                rows.append(e.call("fn_8004AF38", this, pos))
+            for pos in (33, 20, 7):
+                e.call("fn_8004AE5C", this, pos, max_steps=100_000_000)
+                rows.append((e.r32(this + 0x104), e.read(e.r32(this + 0x110), 4 * 34)))
+        outs.append(rows)
+    check(outs[0] == outs[1], "stock list: a reopened wheel starts where the retail game puts it, for every remembered position")
+    on = [f for f, _ in outs[0][0]]
+    ret = [k for k, (_, r) in enumerate(outs[0][0]) if r]
+    first = outs[0][1:35]
+
+    def game_rule(pos):         # fn_8004AF38 as read from the game
+        def nearest(step):
+            k = (pos + step) % 34
+            while k != pos and not on[k]:
+                k = (k + step) % 34
+            return k
+        if on[pos] and pos not in ret:
+            return pos
+        if pos in ret and on[0]:
+            return 0
+        a, b = nearest(1), nearest(-1)
+        return b if a in ret else a
+    check(len(ret) == 1 and first == [game_rule(k) for k in range(34)] and sum(on) > 20,
+          f"retail: a remembered song stays, the return panel (panel {ret[0]} of the game's order) becomes panel {first[ret[0]]}")
+    p.same_log("wheel reopen")
+
+    RET, RND = 0xFFFE, 0x100
+    for n, every in ((60, 5), (40, 7), (12, 5)):
+        m = Modded(n, return_every=every, allow=SCROLL_ALLOW | REOPEN_ALLOW)
+        e = m.e
+        wc = e.r32(e.sym("gWheelCount"))
+        order = [e.r32(e.r32(e.sym("gSongOrder")) + 4 * i) for i in range(wc)]
+        for what, make, count in (("song wheel", lambda t: (e.call("fn_80042304", t, 3, 0, 0, wc), e.call("fn_800424EC", t, max_steps=400_000_000)), wc),
+                                  ("shop wheel", lambda t: (e.call("fn_80049490", t, 0xc, 0, 2), e.call("fn_80049530", t, max_steps=400_000_000)), wc - 1)):
+            this = m.guarded(0x190)
+            make(this)
+            vals = order if what == "song wheel" else [v for v in order if v != RND]
+            panels = e.r32(this + 0x10c)
+            returns = [i for i, v in enumerate(vals) if v == RET]
+            got = [e.call("fn_8004AF38", this, pos) for pos in range(count)]
+            enabled = [e.r32(e.r32(panels + 4 * i) + 0x10c) >> 31 for i in range(count)]
+            good = all(got[i] == i for i in range(count) if enabled[i]) and len(returns) >= 3
+            check(good, f"N={n}, every {every}, {what}: a remembered return panel ({len(returns)} of them) or song is where the wheel opens")
+            # the whole way: the menu hands the remembered cursor to a newly built wheel
+            for pos in (returns[0], returns[len(returns) // 2], returns[1] - 1) + ((returns[-1],) if n < 20 else ()):
+                again = m.guarded(0x190)
+                make(again)
+                e.call("fn_8004AE5C", again, pos, max_steps=400_000_000)
+                angles = [e.r32(e.r32(again + 0x110) + 4 * i) & 0xFFFF for i in range(count)]
+                good &= e.r32(again + 0x104) == pos and angles[pos] == 0 and angles.count(0) == 1
+            check(good, f"N={n}, every {every}, {what}: the reopened wheel has that panel at the front")
+            # a song that cannot be chosen is still left for the nearest panel, as in the game
+            q = e.r32(panels + 4 * (returns[0] + 1))
+            e.w32(q + 0x10c, e.r32(q + 0x10c) & 0x7FFFFFFF)
+            want = e.call("orig_fn_8004AF38", this, returns[0] + 1)
+            check(e.call("fn_8004AF38", this, returns[0] + 1) == want != returns[0] + 1, f"N={n}, every {every}, {what}: a panel that cannot be chosen is not reopened on")
+            # other menu lists keep the game's rule
+            vt = e.malloc(0x100)
+            e.write(vt, e.read(e.r32(this + 0xf4), 0x100))
+            e.w32(this + 0xf4, vt)
+            check(e.call("fn_8004AF38", this, returns[1]) == 0, f"N={n}, every {every}: lists that are not wheels keep the game's rule")
+        m.g.log.clear()
+    m = Modded(40, return_every=0, allow=SCROLL_ALLOW | REOPEN_ALLOW)
+    e = m.e
+    wc = e.r32(e.sym("gWheelCount"))
+    this = m.guarded(0x190)
+    e.call("fn_80042304", this, 3, 0, 0, wc)
+    e.call("fn_800424EC", this, max_steps=400_000_000)
+    check(e.call("fn_8004AF38", this, wc - 1) == 0, "without extra return panels the single return panel still reopens on the first song")
+
+
+EXTRA += [test_wheel_reopen]

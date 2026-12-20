@@ -18,6 +18,7 @@ ending song, then the tutorial. At boot the mod counts the `SONGNAME` entries an
 | Song ids | 0–31 songs, 32 ending, 33 random/tutorial, 34–35 extras as literals | N, N+1, N+2, N+3 computed from `gNumSongs` |
 | Song select order | 34-entry table in the executable | `gSongOrder`, built at boot: SongInfo order, then Random, then the command ("return") panel; `gWheelCount` entries |
 | Return panels | one command panel | optionally one more after every k songs (`RETURN_EVERY=k` at the end of SongInfo.res) |
+| Reopening a wheel | the menus keep every list's cursor in memory, but `fn_8004AF38` moves it off a return panel, to the first panel | with extra return panels, the song wheel and the shop wheel reopen on the return panel they were left by (`fn_8004AF38` wrapped in `songs.c`) |
 | Shop order | 33 pointers into that table | `gShopOrder`, built at boot: every wheel entry except Random |
 | Freestyle music menu | 36-entry array inside the object | array moved to the end of a larger allocation |
 | Challenge course | 32-entry array inside the object, unrolled shuffle | array at the end of a larger allocation, loop shuffle |
@@ -143,6 +144,8 @@ ELFs with the allocator, resource manager and a few leaf functions hooked.
 - `stage_pick`, `stage_list`, `dk3_stages` — the stage list, and the converted Donkey Konga 3
   stages through the game's model, texture, settings and camera code (`docs/stage_formats.md`).
 - `scene_player`, `song_position`, `scene_hooks`, `dk3_scenes` — the player for animated stages.
+- `wheel_reopen` — where a reopened wheel starts: the retail rule on the stock list, the
+  remembered return panel on lists that have them.
 - `badge_select`, `pb_badges`, `badge_panel`, `badge_files` — the badge pickers against the retail
   code, the extra badges, and the badge tools (`docs/badges.md`).
 - `dk1_charts` runs charts converted from Donkey Konga 1 through the game's own chart parser

@@ -373,6 +373,31 @@ int fn_8004ACD8(u8 *list)
     return state;
 }
 
+/*
+ * Where a menu list opens. The menus remember the cursor of every list in memory and hand it
+ * to fn_8004AF38 when the list is shown again; that function moves the cursor off a return
+ * panel - to the first panel if it can - because in the game a return panel is the last thing
+ * on a list. With return panels all along the song wheel that throws the player back to the
+ * start of a long list every time they leave it, so here the wheel (and the shop's) reopens on
+ * the return panel it was left by.
+ */
+extern int orig_fn_8004AF38(u8 *list, int pos);
+extern u8 lbl_800EAE3C[]; /* vtable of the song wheel */
+extern u8 lbl_800EBD6C[]; /* ... and of the shop's wheel */
+
+int fn_8004AF38(u8 *list, int pos)
+{
+    const u8 *vtable = *(const u8 **)(list + 0xf4);
+    if (gReturnEvery > 0 && (vtable == lbl_800EAE3C || vtable == lbl_800EBD6C)) {
+        const u8 *panel = (*(u8 ***)(list + 0x10c))[pos];
+        int enabled = (*(const u32 *)(panel + 0x10c) >> 31) == 1;
+        int is_return = *(const s32 *)(panel + 0x110) == *(const s32 *)(list + 0x158);
+        if (enabled && is_return)
+            return pos;
+    }
+    return orig_fn_8004AF38(list, pos);
+}
+
 /* ---- play count ranking screen -------------------------------------------- */
 
 extern int fn_8003BDD4(int mode, int song); /* play count of a song in a mode */

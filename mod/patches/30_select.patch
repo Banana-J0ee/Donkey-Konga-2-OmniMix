@@ -150,3 +150,7 @@
 # --- fn_8004ACD8 (wheel input): wrapped in songs.c so long wheels speed up
 # while the player keeps scrolling
 @rename fn_8004ACD8 orig_fn_8004ACD8
+
+# --- fn_8004AF38 (where a list opens, given its remembered cursor): wrapped in songs.c so
+# that a wheel left by one of its return panels opens there again
+@rename fn_8004AF38 orig_fn_8004AF38

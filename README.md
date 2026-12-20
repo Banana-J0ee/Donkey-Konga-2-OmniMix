@@ -30,6 +30,9 @@ build a disc from files you extract yourself.
   work with any number of songs.
 - Long song wheels scroll faster the longer you keep scrolling, and can have a "return" panel after
   every few songs so you never have to scroll to the end to leave.
+- With return panels along the wheel, leaving the song wheel (or the shop) by one of them and
+  coming back puts you on that same panel, not at the start of the list. This is kept in memory,
+  like the game's own menu cursors, not in the save file.
 - The stage list is longer: the four seasons of Donkey Konga 3, each from both sides of its
   revolving stages, join the random pick and the Freestyle stage menu when they are on the disc.
 - Those stages move as they do in Donkey Konga 3: the props dance once per bar of the song, and the
