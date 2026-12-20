@@ -13,13 +13,15 @@ Songs live in a library folder, one sub-folder per song:
 Commands:
 
     songtool.py import DISC LIBRARY --prefix us_ [--base]
-        Copy the songs of an extracted disc into the library. Two kinds of
+        Copy the songs of an extracted disc into the library. Three kinds of
         disc are understood:
           Donkey Konga 2 (USA, Europe) and 3: files/Resource/SongInfo.res,
             files/Score, files/stream/score. The last two entries of the song
             table are the ending song and the tutorial, not regular songs, and
             are left out; with --base they are stored as _ending and
             _tutorial, which every build needs.
+          Donkey Konga 2 (Japan): the same files, but the song table is read
+            from the executable, sys/main.dol (see dk2jp.py).
           Donkey Konga 1 (any region): its charts are converted to the
             Donkey Konga 2 format and its titles are read from the executable
             (see dk1.py).
@@ -85,7 +87,7 @@ CHART_FALLBACK = {"1e": ["1h", "1x"], "1x": ["1h", "1e"], "1h": ["1x", "1e", "c"
                   "b": ["2h", "2x", "2e", "1h"], "4": ["2h", "2x", "2e", "1h"]}
 # Which copy of a duplicated song to keep, best first: English-titled discs
 # before Japanese ones, the base game before the others.
-PREFER = ["us_", "dk1us_", "eu_", "dk1eu_", "dk3_", "dk1jp_"]
+PREFER = ["us_", "dk1us_", "eu_", "dk1eu_", "dk3_", "dk1jp_", "jp_"]
 # Loudness-curve correlation above which two songs count as the same recording.
 # Across the seven Donkey Konga discs, re-releases of one recording score 0.99
 # or more, a re-cut of the same piece 0.91, and unrelated songs at most 0.88.
@@ -360,15 +362,27 @@ def cmd_import(a):
     os.makedirs(a.library, exist_ok=True)
     info_path = os.path.join(disc, "files", "Resource", "SongInfo.res")
     if os.path.exists(info_path):
-        import_dk2(a, info_path)
+        import_dk2(a, parse_songinfo(open(info_path, "rb").read()), "Donkey Konga 2/3 format")
         if not a.no_stages:
             import_stages(disc, a.library, a.static_stages)
         return
     if os.path.isdir(os.path.join(disc, "files", "Game", "Sheet", "Solo")):
         return import_dk1(a)
-    sys.exit(f"{disc}: neither a Donkey Konga 2/3 disc (files/Resource/SongInfo.res) nor a Donkey Konga 1 disc "
-             "(files/Game/Sheet). Donkey Konga 2 Japan keeps its song table inside the executable and cannot be "
-             "imported yet.")
+    if os.path.isdir(os.path.join(disc, "files", "Score")) and os.path.exists(os.path.join(disc, "sys", "main.dol")):
+        # Donkey Konga 2 (Japan): the same charts and streams, the song table compiled into the executable
+        import dk2jp
+        if a.base:
+            sys.exit(f"{disc}: the Japanese Donkey Konga 2 cannot be the base disc (the mod is for the USA executable)")
+        try:
+            entries, travel = dk2jp.song_table(disc)
+        except ValueError as err:
+            sys.exit(f"{disc}: {err}")
+        # this disc keeps the note speed of each chart in the executable too; the others have it in the chart
+        return import_dk2(a, entries, "Donkey Konga 2 Japan, song table and note speeds read from main.dol",
+                          convert=lambda i, chart, data: dk2jp.with_speed(
+                              data, dk2jp.speed_percent(travel[i][CHARTS.index(chart)])))
+    sys.exit(f"{disc}: not a Donkey Konga 2/3 disc (files/Resource/SongInfo.res, or files/Score with sys/main.dol) "
+             "and not a Donkey Konga 1 disc (files/Game/Sheet).")
 
 
 # difficulty stars from notes per second, fitted to the songs of Donkey Konga 2 and 3
@@ -451,9 +465,12 @@ def _is_sjis(b):
         return False
 
 
-def import_dk2(a, info_path):
+def import_dk2(a, entries, what, convert=None):
+    """entries: the disc's song table as SongInfo.res entries. Entry i has its charts in
+    files/Score/<FILENAME>_<chart>.mid and its audio in files/stream/score/<i + 1>.dsp; the last
+    two are the ending song and the tutorial. convert(i, chart, data), if given, is what goes
+    into the library in place of entry i's chart file."""
     disc = a.disc
-    entries = parse_songinfo(open(info_path, "rb").read())
     existing = existing_titles(a.library)
     added, skipped = [], []
     n_regular = len(entries) - 2
@@ -479,7 +496,8 @@ def import_dk2(a, info_path):
         for c in CHARTS:
             src = os.path.join(disc, "files", "Score", f"{fname}_{c}.mid")
             if os.path.exists(src):
-                shutil.copyfile(src, os.path.join(dst, f"{c}.mid"))
+                data = open(src, "rb").read()
+                open(os.path.join(dst, f"{c}.mid"), "wb").write(convert(idx, c, data) if convert else data)
                 n_charts += 1
         audio = os.path.join(disc, "files", "stream", "score", f"{idx + 1:02d}.dsp")
         if not os.path.exists(audio):
@@ -489,7 +507,7 @@ def import_dk2(a, info_path):
         existing[title_key(title)] = folder
         if folder not in SPECIAL:
             added.append((folder, n_charts))
-    finish_import(a, added, skipped, "Donkey Konga 2/3 format")
+    finish_import(a, added, skipped, what)
 
 
 # ---- duplicates -----------------------------------------------------------------------

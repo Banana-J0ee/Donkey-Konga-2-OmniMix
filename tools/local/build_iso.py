@@ -10,6 +10,8 @@ not padded to full disc size; Dolphin and most loaders accept that.
 """
 import os, struct, sys
 
+DISC_SIZE = 1459978240      # a GameCube disc; a larger image cannot be burnt and loaders may refuse it
+
 def align(x, a):
     return (x + a - 1) & ~(a - 1)
 
@@ -55,6 +57,9 @@ def build(disc, out, dol_path=None):
             pos += b
     fst += strings
     struct.pack_into(">IIII", boot, 0x420, dol_off, fst_off, fst_size, fst_size)
+    if pos > DISC_SIZE:
+        sys.exit(f"{disc}: {pos / 1e6:.0f} MB does not fit a GameCube disc ({DISC_SIZE / 1e6:.0f} MB); "
+                 "take some songs out of songlist.txt")
 
     with open(out, "wb") as f:
         f.write(boot); f.write(bi2); f.write(appl)
@@ -70,7 +75,7 @@ def build(disc, out, dol_path=None):
                     f.write(chunk)
         end = align(f.tell(), 0x8000)
         f.truncate(end)
-    print(f"wrote {out}: {len(layout)} files, {end / 1e6:.1f} MB")
+    print(f"wrote {out}: {len(layout)} files, {end / 1e6:.1f} MB ({100 * end / DISC_SIZE:.0f}% of a GameCube disc)")
 
 if __name__ == "__main__":
     a = sys.argv[1:]

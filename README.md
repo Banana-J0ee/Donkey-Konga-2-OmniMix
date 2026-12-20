@@ -5,7 +5,7 @@ The game reads its song table from the disc at boot, so songs from the other Don
 or your own — can be put on one disc. The stages (the 3D backgrounds) of Donkey Konga 3 come along too,
 and so can more badges (the player icons): the Japanese ones, or your own pictures.
 
-With all seven discs as sources the result is **175 different songs, 20 stages and 41 badges** on one ISO:
+With all seven discs as sources the result is **201 different songs, 20 stages and 41 badges** on one ISO:
 
 | Disc | Game ID | What it adds |
 |---|---|---|
@@ -15,9 +15,18 @@ With all seven discs as sources the result is **175 different songs, 20 stages a
 | Donkey Konga (USA) | GKGE01 | 33 songs |
 | Donkey Konga (Europe) | GKGP01 | 14 songs |
 | Donkey Konga (Japan) | GKGJ01 | 26 songs |
-| Donkey Konga 2 (Japan) | GY2J01 | 11 badges (its songs are not supported yet: the song table is inside its executable) |
+| Donkey Konga 2 (Japan) | GY2J01 | 26 songs, 11 badges |
 
 Songs that are the same recording on several discs are included once.
+
+![A Donkey Konga 1 song being played on a Donkey Konga 3 stage](docs/images/gameplay_dk3_stage.jpg)
+
+*Mute City Theme, a Donkey Konga 1 song, on the pumpkin patch stage from Donkey Konga 3 (Dolphin).*
+
+![The song wheel with return panels and a Japanese badge in the records](docs/images/song_wheel.jpg)
+
+*The song wheel of a 175-song build: return panels between the songs, and one of the Japanese
+badges beside a score.*
 
 **This repository contains no game data**: no ISO, no executable, no charts, no audio. You need your own
 discs. What is here is the mod's source, a small patch file for the game's executable, and the tools that
@@ -47,17 +56,25 @@ build a disc from files you extract yourself.
 ## Status
 
 The game logic is tested by running the patched and the retail executable side by side in a PowerPC
-interpreter (`tools/local/test_mod.py`). On Dolphin, builds up to 108 songs have been played; the
-175-song build with Donkey Konga 1 songs is new. Not yet confirmed on real hardware.
+interpreter (`tools/local/test_mod.py`). On Dolphin, the 175-song build has been played, Donkey
+Konga 1 songs included (the screenshots above). Not yet confirmed on real hardware.
 
-The Donkey Konga 3 stages have been played on Dolphin in their first, unmoving form. The animated
-form (props, turning stages) is new: the part of the mod that plays it has only run in the
-interpreter, where what it hands to the game's drawing code is checked against the scene files and
-drawn with the preview renderer (`tools/preview/`). If it misbehaves in the game, `songtool.py
-stages ... --static` makes the unmoving stages again.
+Of the songs of Donkey Konga 2 (Japan), which bring the list to 201, the first has been played in
+the 201-song build and worked; the other 25 have not been tried one by one. Their
+streams are that disc's own files and so are their charts, but for one byte: that disc keeps its song
+table and each chart's note speed in its executable, and the import reads both from there and writes
+the speed into the chart, where the American game looks for it. The interpreter tests run those
+charts through the game's chart reader.
 
-The extra badges are new as well and have only run in the interpreter, where both badge pickers
-are compared step by step with the retail code.
+The Donkey Konga 3 stages have been played on Dolphin, first in their unmoving form and then as
+scenes that the mod places piece by piece. How closely their movement (props, turning stages)
+follows Donkey Konga 3 has only been checked off-console, where what the mod hands to the game's
+drawing code is compared with the scene files and drawn with the preview renderer
+(`tools/preview/`). `songtool.py stages ... --static` makes the unmoving stages again.
+
+The extra badges have been picked and shown on Dolphin; beyond that they are tested in the
+interpreter, where both badge pickers are compared step by step with the retail code. Reopening
+the song wheel on the return panel it was left by has only run in the interpreter so far.
 
 Known gaps are listed at the end of `docs/dynamic_songs.md`.
 
@@ -105,6 +122,7 @@ python tools/songs/songtool.py import discs/dk3jp library --prefix dk3_
 python tools/songs/songtool.py import discs/dk1us library --prefix dk1us_
 python tools/songs/songtool.py import discs/dk1eu library --prefix dk1eu_
 python tools/songs/songtool.py import discs/dk1jp library --prefix dk1jp_
+python tools/songs/songtool.py import discs/dk2jp library --prefix jp_
 ```
 
 The first line (with `--base`) is required; it also stores the ending song and the tutorial, which
@@ -112,6 +130,9 @@ every build needs. Keep the prefixes as shown: they decide which copy of a dupli
 
 Each song becomes a folder in `library/`, and `library/songlist.txt` lists what goes on the disc, in
 game order. After every import the list is checked for duplicates.
+
+The Japanese Donkey Konga 2 has no song table file: its titles, difficulty stars, prices and note
+speeds are compiled into its executable, and the import reads them from `discs/dk2jp/sys/main.dol`.
 
 Importing Donkey Konga 3 also converts its stages into `library/_stages/`. This runs the animation
 code of Donkey Konga 3's own executable (`discs/dk3jp/sys/main.dol`) in an interpreter to read the

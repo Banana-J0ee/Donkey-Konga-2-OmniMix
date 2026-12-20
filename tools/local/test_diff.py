@@ -2854,3 +2854,172 @@ def test_wheel_reopen():
 
 
 EXTRA += [test_wheel_reopen]
+
+
+# ---- Donkey Konga 2 (Japan): the song table in its executable, and its charts -----------
+
+def test_dk2jp_table():
+    """The song table read out of the Japanese Donkey Konga 2 executable."""
+    import os, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "songs"))
+    import dk2jp, songtool
+    disc, us = "../versions/dk2jp", "../versions/dk2us"
+    if not os.path.exists(os.path.join(disc, "sys", "main.dol")):
+        check(True, "no Donkey Konga 2 (Japan) disc to check (../versions/dk2jp): skipped")
+        return
+    entries, speeds = dk2jp.song_table(disc)
+    songs = [dict(e) for e in entries]
+    regular = songs[:-2]
+    check(len(regular) == 32 and songs[-1]["FILENAME"] == b"tutorial" and songs[-2]["FILENAME"] == b"33hotaru",
+          f"{len(regular)} regular songs, then the ending song and the tutorial")
+    check([int(s["FILENAME"][:2]) for s in regular] == list(range(1, 33)), "chart names are in song number order")
+    missing = [f"{s['FILENAME'].decode()}_{c.lower()}.mid" for s in regular for c in dk2jp.CHARTS
+               if not os.path.exists(os.path.join(disc, "files", "Score", f"{s['FILENAME'].decode()}_{c.lower()}.mid"))]
+    streams = [os.path.exists(os.path.join(disc, "files", "stream", "score", f"{i + 1:02d}.dsp")) for i in range(len(songs))]
+    check(not missing and all(streams) and not os.path.exists(os.path.join(disc, "files", "stream", "score", "35.dsp")),
+          "every song has its nine charts and a stream; there are no more streams than songs")
+    ok = True
+    for s in regular:
+        title = s["SONGNAME"].decode("shift_jis")
+        s["RUBY"].decode("shift_jis"), s["COMMENT"].decode("shift_jis")
+        ok &= bool(title.strip()) and all(1 <= int(s[c]) <= 8 for c in dk2jp.CHARTS) and 1 <= int(s["PRICE"]) <= 10000 \
+            and 0 <= float(s["OFFSET"]) < 5 and 0 <= int(s["GENRE"]) <= 10
+    check(ok and len({s["SONGNAME"] for s in regular}) == 32, "titles, readings and comments are Shift-JIS; stars 1..8, "
+          "prices, offsets and genres are in range; no title twice")
+    # the same engine reads the entries back: a SongInfo.res made of them gives the same values
+    back = songtool.parse_songinfo(songtool.write_songinfo(entries))
+    check(back == entries, "the entries survive being written as SongInfo.res and read back")
+    # four songs are on the American disc too, under the same chart names: what the two discs
+    # agree on must come out the same (prices of two of them; the others were changed for the USA)
+    if os.path.exists(os.path.join(us, "files", "Resource", "SongInfo.res")):
+        theirs = {dict(e)["FILENAME"]: dict(e) for e in
+                  songtool.parse_songinfo(open(os.path.join(us, "files", "Resource", "SongInfo.res"), "rb").read())}
+        mine = {s["FILENAME"]: s for s in regular}
+        same_price = [n for n in (b"31habanera", b"32koinu") if mine[n]["PRICE"] == theirs[n]["PRICE"]]
+        near = [abs(float(mine[n]["OFFSET"]) - float(theirs[n]["OFFSET"])) for n in (b"30kurumi", b"31habanera", b"32koinu")]
+        check(len(same_price) == 2 and max(near) < 0.5,
+              "Habanera and the Minute Waltz cost what they cost on the American disc, and the offsets of the "
+              f"three shared classical pieces are within {max(near):.2f} s of the American ones")
+        # one data fix-up the table must not hide: the classical pieces are genre 4 here
+        check({mine[n]["GENRE"] for n in (b"30kurumi", b"31habanera", b"32koinu")} == {b"4"}, "the classical pieces share a genre")
+    # note travel factors: nine per song; the notes of an easy chart never cross the screen faster than
+    # those of the hard and expert charts of the same song, as on the American disc
+    e_h_x = [(r[0], r[1], r[2]) for r in speeds[:32]]
+    check(len(speeds) == 34 and all(len(r) == 9 for r in speeds) and all(a >= b >= c for a, b, c in e_h_x)
+          and speeds[33] == [1.0] * 9 and 0.75 <= min(map(min, speeds)) and max(map(max, speeds)) <= 1.8,
+          f"note travel factors for 34 songs x 9 charts, {min(map(min, speeds)):g} to {max(map(max, speeds)):g}, "
+          "easy >= hard >= expert in every song")
+    worst = max(abs(100 / dk2jp.speed_percent(v) - v) / v for r in speeds for v in r)
+    check(worst < 0.01 and dk2jp.speed_percent(1.0) == 100 and dk2jp.speed_percent(1.6) in (62, 63),
+          f"as a whole percent of note speed every factor is kept within {100 * worst:.2f}%")
+    # ... and written into a chart they give the header the other discs' charts have
+    name = songs[0]["FILENAME"].decode()
+    raw = open(os.path.join(disc, "files", "Score", name + "_1x.mid"), "rb").read()
+    done = dk2jp.with_speed(raw, dk2jp.speed_percent(speeds[0][2]))
+    i = done.find(b"\x7dDK")
+    track = struct.unpack(">I", done[18:22])[0]
+    check(len(done) == len(raw) + 1 and done[i - 2:i] == b"\xf0\x0a" and done[i + 3] == 5 and done[i + 8] == round(100 / speeds[0][2])
+          and done[i + 9] == 0xf7 and done[i + 4:i + 8] == raw[i + 4:i + 8] and done[i + 10:] == raw[i + 9:]
+          and done[22 + track:22 + track + 4] == b"MTrk" and done[22 + track - 3:22 + track] == b"\xff\x2f\x00",
+          "with_speed() turns the version 4 header into a version 5 one and leaves the rest of the chart alone")
+    for bad, percent in ((done, 100), (raw[:14] + b"XXXX" + raw[18:], 100), (raw.replace(b"\x7dDK\x04", b"\x7dDK\x03"), 100),
+                         (raw, 0), (raw, 256)):
+        try:
+            dk2jp.with_speed(bad, percent)
+            refused = False
+        except ValueError:
+            refused = True
+        check(refused, "with_speed() refuses a chart that is not one of this disc's, and a speed that is not a byte")
+    # a damaged executable is refused, not misread
+    import tempfile, shutil
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, "sys")); os.makedirs(os.path.join(tmp, "files"))
+        os.symlink(os.path.abspath(os.path.join(disc, "files", "Score")), os.path.join(tmp, "files", "Score"))
+        dol = bytearray(open(os.path.join(disc, "sys", "main.dol"), "rb").read())
+        d = dk2jp.Dol(os.path.join(disc, "sys", "main.dol"))
+        names = dk2jp.chart_names(d, os.path.join(disc, "files", "Score"))
+        where, records = dk2jp.wheel_records(d, len(names))
+        # give two songs the same number
+        o = d.off(where)
+        first = struct.unpack(">I", dol[o + 4:o + 8])[0]
+        dol[o + 24 + 4:o + 24 + 8] = struct.pack(">I", first)
+        open(os.path.join(tmp, "sys", "main.dol"), "wb").write(dol)
+        try:
+            dk2jp.song_table(tmp)
+            refused = False
+        except ValueError:
+            refused = True
+        check(refused, "a song wheel table that names a song twice is refused")
+
+
+def test_dk2jp_charts():
+    """Charts imported from the Japanese Donkey Konga 2 (note speed added to the header) in the game's parser."""
+    import os, glob
+    lib = "../library"
+    songs = sorted(glob.glob(os.path.join(lib, "jp_*")))
+    check(bool(songs), "a library with Donkey Konga 2 (Japan) songs is available to check (../library)")
+    if not songs:
+        return
+    g = Game(MOD_ELF)
+    g.e.allow_wild = True
+    g.e.hook("fn_800D6368", lambda e: e.ret())
+    disc = "../versions/dk2jp"
+    table = None
+    if os.path.exists(os.path.join(disc, "sys", "main.dol")):
+        import sys
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "songs"))
+        import dk2jp
+        entries, speeds = dk2jp.song_table(disc)
+        table = {"jp_" + dict(e)["FILENAME"].decode(): row for e, row in zip(entries, speeds)}
+    CH = ("1e", "1h", "1x", "2e", "2h", "2x", "4", "b", "c")
+    headers, wrong = set(), []
+    for song in songs:
+        for k, c in enumerate(CH):
+            data = open(os.path.join(song, c + ".mid"), "rb").read()
+            i = data.find(b"\x7dDK")
+            headers.add((data[i + 3], data[i - 1], data[i + 9]))
+            if table and data[i + 8] != dk2jp.speed_percent(table[os.path.basename(song)][k]):
+                wrong.append(f"{os.path.basename(song)} {c}")
+            if table:
+                # apart from the header the chart is the disc's file
+                raw = open(os.path.join(disc, "files", "Score", f"{os.path.basename(song)[3:]}_{c}.mid"), "rb").read()
+                j = raw.find(b"\x7dDK")
+                if raw[:18] != data[:18] or raw[22:j - 2] != data[22:i - 2] or raw[j + 4:j + 8] != data[i + 4:i + 8] \
+                        or raw[j + 8:] != data[i + 9:]:
+                    wrong.append(f"{os.path.basename(song)} {c} (differs from the disc)")
+    check(headers == {(5, 10, 0xf7)} and not wrong,
+          f"all {9 * len(songs)} charts have a version 5 header" + (", carry the note speed of the disc's table and are "
+          "otherwise the disc's files" if table else "") + (f": WRONG {wrong[:4]}" if wrong else ""))
+    picked = [s for s in songs if os.path.basename(s) in ("jp_01ainota", "jp_28alps")] or songs[:2]
+    for song in picked:
+        name = os.path.basename(song)
+        for chart, players in (("1x", 1), ("2h", 2), ("b", 2), ("c", 1)):
+            data = open(os.path.join(song, chart + ".mid"), "rb").read()
+            percent = data[data.find(b"\x7dDK") + 8]
+            ok, tracks, speed = game_chart(g, data, players)
+            want = midi_reference(data)[:players]
+            good = ok == 1 and len(tracks) == players
+            worst = 0.0
+            for got, ref in zip(tracks, want):
+                # battle and challenge charts carry items the reference reader calls type -1: compare the drum notes
+                pairs = [(n, r) for n, r in zip(got, ref)] if len(got) == len(ref) else []
+                good &= len(got) == len(ref) and all(r[1] < 0 or n[1] == r[1] for n, r in pairs)
+                worst = max([worst] + [abs(n[0] - r[0]) for n, r in pairs])
+            # the game's number is 100 / percent: what the Japanese game takes from its table for this chart
+            want_travel = table[name][CH.index(chart)] if table else 100 / percent
+            check(good and worst < 0.002 and abs(speed - 100 / percent) < 1e-5 and percent != 100
+                  and abs(speed - want_travel) < 0.01 * want_travel,
+                  f"{name} {chart}: the game reads {sum(map(len, tracks))} notes where the file has them "
+                  f"(worst {worst * 1000:.2f} ms); note speed {percent}%, travel factor {speed:.4g} "
+                  f"(the Japanese game's table: {want_travel:g})")
+    # a song both discs have: the Japanese chart gives the game the notes of the American one
+    a, b = os.path.join(lib, "jp_30kurumi", "1h.mid"), os.path.join(lib, "us_30kurumi", "1h.mid")
+    if os.path.exists(a) and os.path.exists(b):
+        ja, jspeed = game_chart(g, open(a, "rb").read())[1:]
+        ub, uspeed = game_chart(g, open(b, "rb").read())[1:]
+        same = len(ja[0]) == len(ub[0]) and [n[1] for n in ja[0]] == [n[1] for n in ub[0]]
+        check(same, f"Trepak: the Japanese and the American chart have the same {len(ub[0])} notes "
+              f"(travel factor {jspeed:.4g} on the Japanese disc, {uspeed:.4g} on the American)")
+
+
+EXTRA += [test_dk2jp_table, test_dk2jp_charts]

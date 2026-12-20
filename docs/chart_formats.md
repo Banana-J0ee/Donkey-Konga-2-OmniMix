@@ -36,6 +36,13 @@ F0 0A 7D 'D' 'K' 05  hi lo  mode  difficulty  speed  F7
   So `audio time = chart time − length of first bar + this value`. Chart time 0 is *not* the start
   of the audio in the original charts.
 - `mode`: 0 one player, 1 two players, 2 four players, 3 battle. `difficulty`: 0, 1, 2.
+- The byte after `'K'` is the header's version, and says how many of the fields follow: 3 or more
+  has `mode`, 4 or more `difficulty`, 5 `speed`. The American, European and Donkey Konga 3 charts are
+  version 5; the Japanese Donkey Konga 2 charts are version 4 (`F0 09 7D 'D' 'K' 04 hi lo mode
+  difficulty F7`) and so have no speed. The Japanese game has a table in its executable instead (of
+  `100 / speed`, the number the game works with); the American one would play such a chart at 100,
+  faster than it was made for. On import they are made version 5, with the speed that table gives
+  (`tools/songs/dk2jp.py`).
 - `speed`: note speed in percent, 0 meaning 100. Notes scroll at tempo × speed; the original charts
   pick the speed so that product stays around 105–170 "beats per minute" whatever the tempo.
 

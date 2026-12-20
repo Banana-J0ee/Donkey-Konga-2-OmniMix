@@ -4,8 +4,9 @@ Goal: a Donkey Konga 2 build whose song list is as long as the song table on the
 so the US and EU track lists, Donkey Konga 3 tracks and custom tracks can live on one disc.
 
 Status: implemented for `GY2E01` (USA). The patched executable passes the emulator test suite
-described below, and builds of up to 108 songs have been played on Dolphin. The 175-song build with
-Donkey Konga 1 songs has not been played yet. Nothing has been tried on real hardware.
+described below, and builds of up to 175 songs, Donkey Konga 1 songs included, have been played on
+Dolphin. In the 201-song build one of the Donkey Konga 2 (Japan) songs has been played and worked.
+Nothing has been tried on real hardware.
 
 ## How it works
 
@@ -113,7 +114,7 @@ To add a custom song, make a folder with the same files and add its name to the 
   an extra return panel after every K songs. Default: 5 on discs with more than 32 songs, none
   otherwise; `--return-every 0` turns it off.
 
-What the discs give once duplicates are removed (175 songs):
+What the discs give once duplicates are removed (201 songs):
 
 | Disc | ID | Regular songs | On the disc |
 |---|---|---|---|
@@ -123,10 +124,25 @@ What the discs give once duplicates are removed (175 songs):
 | DK1 USA | GKGE01 | 33 | 33 |
 | DK1 Europe | GKGP01 | 31 | 14 |
 | DK1 Japan | GKGJ01 | 32 | 26 |
-| DK2 Japan | GY2J01 | 33 | none yet: its song table is inside its executable |
+| DK2 Japan | GY2J01 | 32 | 26 |
 
 Donkey Konga 1 songs are converted on import; `docs/chart_formats.md` describes both formats, the
 conversion and how duplicates are recognised.
+
+Donkey Konga 2 (Japan) has the same chart and stream files as the other Donkey Konga 2 discs but no
+`SongInfo.res`: the table is compiled into its executable. `tools/songs/dk2jp.py` finds it there by
+its shape (the chart names; the song wheel's records of genre, song number, title, reading and
+comment; nine stars per song; a price per song; an offset per song; nine note travel factors per
+song) and hands it on as `SongInfo.res` entries, after which the import is the ordinary one, with one
+change to the charts. Both games keep, per chart, how much longer than at the song's tempo a note
+takes to cross the screen. The American game computes it from the note speed in the chart's header
+(`fn_800241B8`: `100 / speed`); the Japanese game, whose charts have no speed, looks it up at the
+same point (`0x8005EF50`: `table[song][chart]`, 1.6 / 1.4 / 1.2 for the easy / hard / expert charts
+of a typical song). So the import writes `round(100 / factor)` into each chart's header as its note
+speed (`docs/chart_formats.md`), which keeps every factor within 1%. Six of its 32 songs are recordings the library
+already has (three classical pieces and the theme song from the American disc, two game themes from
+Donkey Konga 1); they lose to the copies already in the list, so adding this disc does not move any
+song that was there before.
 
 ## Tests
 
@@ -150,6 +166,11 @@ ELFs with the allocator, resource manager and a few leaf functions hooked.
   code, the extra badges, and the badge tools (`docs/badges.md`).
 - `dk1_charts` runs charts converted from Donkey Konga 1 through the game's own chart parser
   and compares the notes, rolls and audio times it reads with what the converter intended.
+- `dk2jp_table` reads the song table out of the Japanese Donkey Konga 2 executable and checks it
+  against the disc's files and against what the American disc says about the songs both have;
+  `dk2jp_charts` checks that the imported charts are the disc's files with the note speed added,
+  and runs some through the game's chart parser to compare the notes with the files and the travel
+  factor the game arrives at with the Japanese table.
 
 ```
 python tools/local/test_mod.py [-v] [name ...]     # runs both files; names filter the tests
@@ -176,4 +197,6 @@ python tools/local/test_mod.py [-v] [name ...]     # runs both files; names filt
 - Extra badges cannot be won or collected: they are always on offer, and the Badge Collection
   screen lists only the game's thirty.
 - The list is shown in `songlist.txt` order; the retail game's hand-made order is not kept.
-- DK2 Japan songs need an extractor for the table in that disc's executable (as was done for DK1).
+- Only one DK2 Japan song has been played so far. The order of the nine travel factors in that disc's table
+  is the game's chart number (traced in its code: 1E 1H 1X 2E 2H 2X 4 B C). The nine stars are taken
+  to be in the same order, which fits the charts' note counts; the code reading them was not traced.
