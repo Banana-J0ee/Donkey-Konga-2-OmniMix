@@ -32,6 +32,9 @@ typedef signed int s32;
 /* Some counters in the save are single bytes ("songs cleared in a course"),
  * so the regular song count is capped below 255. */
 #define MAX_SONGS 254
+/* Badges are drawn as texture 0x200 + number in the menus, and the next pack starts at 0x280:
+ * numbers 32..127 are free for extra badges. */
+#define MAX_EXTRA_BADGES 96
 
 /* ---- game types (only the fields the mod touches) ----------------------- */
 
@@ -82,6 +85,7 @@ extern s32 gNumSongs;
 extern s32 *gSongOrder;
 extern s32 gWheelCount;
 extern s32 gReturnEvery;
+extern s32 gBadgeExtra; /* badges after the game's own 0..31 (badges.c) */
 extern s32 **gShopOrder;  /* shop order: pointers to every gSongOrder entry but random, NULL-terminated */
 
 #endif

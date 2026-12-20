@@ -35,6 +35,17 @@ Commands:
         run to read the props' animations) and take a minute or two; --static
         bakes each stage into one unmoving model.
 
+    songtool.py badges DISC LIBRARY --prefix NAME [--base BASE_DISC]
+        Copy the badges (player icons) of a disc into LIBRARY/_badges as PNG
+        files - only the ones that neither the base disc nor the library has
+        yet. Works on any Donkey Konga 2 or 3 disc, the Japanese Donkey
+        Konga 2 included. Your own badges: put a PNG of any size into
+        LIBRARY/_badges (it is scaled to 48x48); badgelist.txt there keeps
+        the order (see badges.py).
+
+    songtool.py badgesheet DISC OUT.png
+        Draw every badge of a (built) disc in order, to see what it offers.
+
     songtool.py dedupe LIBRARY [--prefer us_,dk1us_,...]
         Find songs that are the same recording under different names (the
         audio is compared, not the titles) and keep one of each in
@@ -50,7 +61,8 @@ Commands:
         updated in place (--clean starts over). --return-every K puts
         an extra return panel on the song wheel after every K songs (default 5
         on discs with more than 32 songs, 0 = none). The stages in
-        LIBRARY/_stages are added to the disc unless --no-stages is given.
+        LIBRARY/_stages are added to the disc unless --no-stages is given,
+        the badges in LIBRARY/_badges unless --no-badges is given.
 
     songtool.py list LIBRARY
 
@@ -110,7 +122,7 @@ def entry_get(entry, key, default=b""):
     return default
 
 
-def write_songinfo(entries, return_every=0):
+def write_songinfo(entries, return_every=0, badge_extra=0):
     out = [b"#SongInfo", b""]
     for i, e in enumerate(entries):
         out.append(b"#%d" % (i + 1))
@@ -120,6 +132,9 @@ def write_songinfo(entries, return_every=0):
     if return_every:
         # read by the mod (mod/src/songs.c): extra "return" panel after every k songs
         out += [b"#Song wheel", b"RETURN_EVERY=%d" % return_every, b""]
+    if badge_extra:
+        # read by the mod (mod/src/badges.c): the badge texture pack has this many badges after the game's own
+        out += [b"#Badges", b"BADGE_EXTRA=%d" % badge_extra, b""]
     return b"\r\n".join(out) + b"\r\n"
 
 
@@ -316,6 +331,28 @@ def cmd_stages(a):
     os.makedirs(a.library, exist_ok=True)
     if not import_stages(a.disc, a.library, a.static, a.only):
         sys.exit(f"{a.disc}: no Donkey Konga 3 stages (files/haikei/*.pac) found")
+
+
+def cmd_badges(a):
+    import badges
+    os.makedirs(a.library, exist_ok=True)
+    print(f"reading the badges of {a.disc}")
+    try:
+        badges.import_badges(a.disc, a.library, a.prefix, a.base)
+        names = badges.read_list(a.library)
+    except ValueError as ex:
+        sys.exit(str(ex))
+    print(f"  {len(names)} extra badges in the library ({os.path.join(a.library, badges.BADGE_DIR)})")
+
+
+def cmd_badgesheet(a):
+    import badges
+    packs = badges.disc_packs(a.disc)
+    if not packs:
+        sys.exit(f"{a.disc} has no files/Select/badge_tex.nut")
+    rel, path = packs[-1]           # a language folder's pack is the one the game shows
+    n = badges.sheet(path, a.out)
+    print(f"{a.out}: the {n} textures of {rel} (0 is the unknown badge, 31 COM, {max(0, n - 32)} extra from 32)")
 
 
 def cmd_import(a):
@@ -531,6 +568,9 @@ def cmd_list(a):
         print(f"not in songlist.txt (will not be built): {', '.join(unlisted)}")
     for n, title in library_stages(a.library):
         print(f"stage {n:8s} {title}")
+    import badges
+    for i, n in enumerate(badges.read_list(a.library)):
+        print(f"badge {badges.FIRST_EXTRA + i:3d}  {n}")
 
 
 def cmd_build(a):
@@ -643,7 +683,13 @@ def cmd_build(a):
     every = a.return_every
     if every is None:
         every = RETURN_EVERY_DEFAULT if n > RETAIL_SONGS else 0
-    put_bytes(write_songinfo(entries, every), os.path.join(out, "files", "Resource", "SongInfo.res"))
+    # badges: the base disc's packs, with the library's badges after the game's own
+    import badges
+    try:
+        extra_badges = badges.build_packs(base, out, None if a.no_badges else a.library)
+    except ValueError as ex:
+        sys.exit(f"badges: {ex}")
+    put_bytes(write_songinfo(entries, every, extra_badges), os.path.join(out, "files", "Resource", "SongInfo.res"))
 
     # memory card messages quote the size of the save file
     res_dir = os.path.join(out, "files", "Resource")
@@ -684,7 +730,8 @@ def cmd_build(a):
         put_bytes(open(a.dol, "rb").read(), os.path.join(out, "sys", "main.dol"))
     print(f"built {out}: {n} songs + ending + tutorial, {derived} charts derived, "
           + (f"return panel every {every} songs" if every else "no extra return panels")
-          + (f", {len(stages)} extra stages" if stages else ""))
+          + (f", {len(stages)} extra stages" if stages else "")
+          + (f", {extra_badges} extra badges" if extra_badges else ""))
     if a.iso:
         import build_iso
         build_iso.build(out, a.iso)
@@ -715,7 +762,16 @@ def main():
                    help="put a return panel on the song wheel after every K songs (0 = none; "
                         f"default {RETURN_EVERY_DEFAULT} when the disc has more than {RETAIL_SONGS} songs)")
     p.add_argument("--no-stages", action="store_true", help="leave out the stages in LIBRARY/_stages")
+    p.add_argument("--no-badges", action="store_true", help="leave out the badges in LIBRARY/_badges")
     p.set_defaults(fn=cmd_build)
+    p = sub.add_parser("badges")
+    p.add_argument("disc"); p.add_argument("library")
+    p.add_argument("--prefix", required=True, help="start of the PNG file names, e.g. jp")
+    p.add_argument("--base", help="extracted base disc: its badges are not copied again")
+    p.set_defaults(fn=cmd_badges)
+    p = sub.add_parser("badgesheet")
+    p.add_argument("disc"); p.add_argument("out")
+    p.set_defaults(fn=cmd_badgesheet)
     p = sub.add_parser("list")
     p.add_argument("library")
     p.set_defaults(fn=cmd_list)

@@ -1,0 +1,89 @@
+# Extra badges (mod/src/badges.c).
+
+# --- CBadgeSelect, the badge picker after a song ---------------------------------------------
+# The object grows from 0x1e0 to 0x260 bytes; the list of choices moves from 0x194 (31 bytes)
+# to 0x1e0 (128 bytes).
+# created in fn_8000F870, fn_800129CC, fn_8001CFB0
+@ 8000F9B0: li r3, 0x1e0
+    li r3, 0x260
+@ 80012A4C: li r3, 0x1e0
+    li r3, 0x260
+@ 8001D114: li r3, 0x1e0
+    li r3, 0x260
+# fn_8000A600 (constructor): the owned badges go into the list, then the extra ones
+@ 8000A704: addi r0, r28, 0x194
+    addi r0, r28, 0x1e0
+@ 8000A720: lis r3, lbl_800DCD00@ha
+    addi r3, r31, 0x1e0
+    mr r4, r28
+    bl mod_BadgeListExtend
+    mr r28, r3
+    lis r3, lbl_800DCD00@ha
+# fn_8000A818: put each player's cursor on their current badge
+@ 8000A840: addi r4, r10, 0x194
+    addi r4, r10, 0x1e0
+@ 8000A87C: addi r4, r10, 0x194
+    addi r4, r10, 0x1e0
+# fn_8000A930, fn_8000A9F8: next / previous badge
+@ 8000A9D8: lbz r0, 0x194(r4)
+    lbz r0, 0x1e0(r4)
+@ 8000AA94: lbz r0, 0x194(r4)
+    lbz r0, 0x1e0(r4)
+
+# --- PbChance, the mini-game results: badge picker after a high score --------------------------
+# The object grows from 0x20c to 0x28c bytes; the list moves from 0x1d4 (32 bytes) to 0x20c.
+# created in fn_8002CFFC, fn_80031A90, fn_80032614, fn_80036330
+@ 8002D018: li r3, 0x20c
+    li r3, 0x28c
+@ 80031AAC: li r3, 0x20c
+    li r3, 0x28c
+@ 8003263C: li r3, 0x20c
+    li r3, 0x28c
+@ 800363E4: li r3, 0x20c
+    li r3, 0x28c
+# fn_8002DA1C (constructor)
+@ 8002DB74: stb r5, 0x1d4(r31)
+    stb r5, 0x20c(r31)
+@ 8002DB78: stb r4, 0x1d5(r31)
+    stb r4, 0x20d(r31)
+# fn_8002DDFC: build the list
+@ 8002E0A4: addi r0, r5, 0x1d4
+    addi r0, r5, 0x20c
+@ 8002E0D0: addi r0, r5, 0x1d4
+    addi r0, r5, 0x20c
+@ 8002E0E8: addi r0, r5, 0x1d4
+    addi r0, r5, 0x20c
+@ 8002E100: addi r0, r5, 0x1d4
+    addi r0, r5, 0x20c
+@ 8002E118: addi r0, r5, 0x1d4
+    addi r0, r5, 0x20c
+@ 8002E154: addi r0, r3, 0x1d4
+    addi r0, r3, 0x20c
+@ 8002E18C: addi r0, r3, 0x1d4
+    addi r0, r3, 0x20c
+# ... the owned badges are in: add the extra ones
+@ 8002E1AC: li r0, 0x1
+    addi r3, r31, 0x20c
+    lwz r4, 0x1d0(r31)
+    bl mod_BadgeListExtend
+    stw r3, 0x1d0(r31)
+    li r0, 0x1
+# ... and start the cursor on the player's current badge (the game's search stops at 31 entries)
+@ 8002E1C0+25: li r4, 0x0
+    mr r3, r31
+    bl mod_PbBadgeCursor
+# fn_8002EC28: the chosen badge goes into the record and becomes the player's current one
+@ 8002EF4C: lbz r6, 0x1d4(r6)
+    lbz r6, 0x20c(r6)
+@ 8002EF6C: lbz r6, 0x1d4(r6)
+    lbz r6, 0x20c(r6)
+@ 8002EF84: lbz r4, 0x1d4(r4)
+    lbz r4, 0x20c(r4)
+# fn_8002FD58: draw the badge under the cursor
+@ 800311AC: lbz r0, 0x1d4(r3)
+    lbz r0, 0x20c(r3)
+@ 80031234: lbz r0, 0x1d4(r3)
+    lbz r0, 0x20c(r3)
+
+# --- record panel of the menus: unknown badge numbers are shown as "?" -------------------------
+@rename fn_800486A4 orig_fn_800486A4

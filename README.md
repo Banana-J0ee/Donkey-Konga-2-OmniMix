@@ -2,19 +2,20 @@
 
 A mod of **Donkey Konga 2 (USA, GameCube, `GY2E01`)** whose song list is no longer fixed at 32 songs.
 The game reads its song table from the disc at boot, so songs from the other Donkey Konga discs —
-or your own — can be put on one disc. The stages (the 3D backgrounds) of Donkey Konga 3 come along too.
+or your own — can be put on one disc. The stages (the 3D backgrounds) of Donkey Konga 3 come along too,
+and so can more badges (the player icons): the Japanese ones, or your own pictures.
 
-With all seven discs as sources the result is **175 different songs and 20 stages** on one ISO:
+With all seven discs as sources the result is **175 different songs, 20 stages and 41 badges** on one ISO:
 
 | Disc | Game ID | What it adds |
 |---|---|---|
-| Donkey Konga 2 (USA) — the base | GY2E01 | 32 songs, 12 stages |
+| Donkey Konga 2 (USA) — the base | GY2E01 | 32 songs, 12 stages, 30 badges |
 | Donkey Konga 2 (Europe) | GY2P01 | 19 songs |
 | Donkey Konga 3 (Japan) | GY3J01 | 51 songs, 8 stages |
 | Donkey Konga (USA) | GKGE01 | 33 songs |
 | Donkey Konga (Europe) | GKGP01 | 14 songs |
 | Donkey Konga (Japan) | GKGJ01 | 26 songs |
-| Donkey Konga 2 (Japan) | GY2J01 | not supported yet (its song table is inside its executable) |
+| Donkey Konga 2 (Japan) | GY2J01 | 11 badges (its songs are not supported yet: the song table is inside its executable) |
 
 Songs that are the same recording on several discs are included once.
 
@@ -33,6 +34,9 @@ build a disc from files you extract yourself.
   revolving stages, join the random pick and the Freestyle stage menu when they are on the disc.
 - Those stages move as they do in Donkey Konga 3: the props dance once per bar of the song, and the
   revolving stages turn round when a player's gauge passes the clear line and every 16 bars.
+- The badge list is longer: badges added to the disc can be picked, after the ones you own, when a
+  score makes the top three of a song or a mini-game. The game's own thirty are still collected in
+  Match That Badge; the added ones are simply there.
 - The save file is separate from the retail game's (`DONKEY KONGA 2 SONGMOD`, 31 blocks). Retail
   saves are not read or touched.
 - A disc with the stock 32 songs and no return panels behaves like the retail game.
@@ -48,6 +52,9 @@ form (props, turning stages) is new: the part of the mod that plays it has only 
 interpreter, where what it hands to the game's drawing code is checked against the scene files and
 drawn with the preview renderer (`tools/preview/`). If it misbehaves in the game, `songtool.py
 stages ... --static` makes the unmoving stages again.
+
+The extra badges are new as well and have only run in the interpreter, where both badge pickers
+are compared step by step with the retail code.
 
 Known gaps are listed at the end of `docs/dynamic_songs.md`.
 
@@ -72,6 +79,7 @@ dtk disc extract "Donkey Konga 3 (Japan).rvz"  discs/dk3jp
 dtk disc extract "Donkey Konga (USA).rvz"      discs/dk1us
 dtk disc extract "Donkey Konga (Europe).rvz"   discs/dk1eu
 dtk disc extract "Donkey Konga (Japan).rvz"    discs/dk1jp
+dtk disc extract "Donkey Konga 2 (Japan).rvz"  discs/dk2jp
 ```
 
 Only Donkey Konga 2 (USA) is required. Leave out any disc you do not have.
@@ -112,6 +120,15 @@ python tools/songs/songtool.py stages discs/dk3jp library            # animated
 python tools/songs/songtool.py stages discs/dk3jp library --static   # unmoving, one model per stage
 ```
 
+Badges are collected the same way, as PNG files in `library/_badges/`:
+
+```
+python tools/songs/songtool.py badges discs/dk2jp library --prefix jp --base discs/dk2us
+```
+
+Only badges the base game does not have are copied (from Donkey Konga 2 Japan: ten faces and Boo).
+Your own go into the same folder: any PNG, it is scaled to 48x48 when the disc is built.
+
 ### 4. Build the disc
 
 ```
@@ -133,6 +150,11 @@ game's settings but uses its own save file.
   the game then uses its own twelve. `python tools/preview/stage_preview.py library/_stages/SPRING
   spring.png` draws a stage without the game (needs numpy, Pillow and a C compiler); `--bar` and
   `--turn` show an animated stage at other moments.
+- **Badges:** the PNG files in `library/_badges` become badges 32, 33, ... in the order of
+  `library/_badges/badgelist.txt` (new files are added to its end by themselves; at most 96).
+  Scores remember badges by number, so add at the end rather than reorder. `--no-badges` leaves
+  them out. `python tools/songs/songtool.py badgesheet build/omnimix badges.png` draws what a
+  built disc offers.
 - **Duplicates:** `python tools/songs/songtool.py dedupe library` compares the audio of every song and
   keeps one of each recording. Dropped songs stay in the library and appear in `songlist.txt` as
   `#duplicate name ...` lines. To keep a song the check would drop, write `# keep` after its name.
@@ -173,6 +195,7 @@ python tools/local/test_mod.py [-v] [name ...]
   converted to the other.
 - `docs/stage_formats.md` — the stage, model and texture formats, how a Donkey Konga 3 stage becomes
   a Donkey Konga 2 one, the scene player that animates it, and the stage list.
+- `docs/badges.md` — how the game handles badges, the longer badge list, and the badge tools.
 - `docs/GY2E01_notes.md` — notes on the game's executable.
 
 ## Credits

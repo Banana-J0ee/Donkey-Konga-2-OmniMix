@@ -83,6 +83,11 @@ void mod_InitSongs(void)
     if (every < 1 || every >= n)
         every = 0;
     gReturnEvery = every;
+
+    /* BADGE_EXTRA=n: the badge texture pack has n badges after the game's own (badges.c) */
+    gBadgeExtra = setting(info, "BADGE_EXTRA", 0);
+    if (gBadgeExtra < 0 || gBadgeExtra > MAX_EXTRA_BADGES)
+        gBadgeExtra = 0;
     extra = every ? (n - 1) / every : 0;
 
     gSongOrder = fn_800845BC((u32)(n + extra + 2) * sizeof(s32));

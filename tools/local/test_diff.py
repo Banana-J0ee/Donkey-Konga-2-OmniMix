@@ -702,9 +702,9 @@ EXTRA += [test_level_menu, test_shop_update, test_adlib_mode_object]
 class Modded:
     """The modded build with a generated song list of n regular songs."""
 
-    def __init__(self, n, seed=1, allow=(), return_every=None):
+    def __init__(self, n, seed=1, allow=(), return_every=None, badge_extra=None):
         self.n = n
-        self.g = g = Game(MOD_ELF, make_songinfo(n, return_every), seed)
+        self.g = g = Game(MOD_ELF, make_songinfo(n, return_every, badge_extra), seed)
         self.e = e = g.e
         e.call("mod_InitSongs")
         self.pair = p = Pair.__new__(Pair)
@@ -1221,6 +1221,18 @@ def test_built_discs():
         titles = [e.cstr(e.call("fn_8006A7C0", adlib, first + s)) for s in offered]
         check(all(titles) and len(set(titles)) == len(titles) and titles[11] == "Rumbly Peak" and max(map(len, titles)) <= 25,
               f"{disc}: every stage has a Freestyle menu name ({', '.join(titles[12:]) or 'retail names only'})")
+        # badges: the packs hold the game's 32 textures and as many more as SongInfo.res promises the mod
+        extra = e.r32(e.sym("gBadgeExtra"))
+        counts = []
+        for rel in ("files/Select/badge_tex.nut", "files/_us/Select/badge_tex.nut"):
+            data = open(os.path.join(disc, rel), "rb").read()
+            n_tex = struct.unpack(">H", data[6:8])[0]
+            sizes, o = [], 0x20
+            for _ in range(n_tex):
+                sizes.append(struct.unpack(">I", data[o:o + 4])[0])
+                o += sizes[-1]
+            counts.append(n_tex if o == len(data) and set(sizes) == {2912} else -1)
+        check(counts == [32 + extra] * 2 and extra <= 96, f"{disc}: {extra} extra badges, and both badge packs have 32 + {extra} textures")
     check(found, "a built disc is available to check (../discs/stock or ../discs/all)")
 
 
@@ -2321,3 +2333,412 @@ def test_dk3_scenes():
 
 
 EXTRA += [test_dk3_scenes]
+
+
+# ---- badges (mod/src/badges.c) -----------------------------------------------------------------
+
+BADGE_SELECT = (0x1e0, 0x194), (0x260, 0x1e0)       # object size, list offset: retail, mod
+PB_CHANCE = (0x20c, 0x1d4), (0x28c, 0x20c)
+
+
+def own_badges(g, data, rng, p=0.5):
+    """Give the save a collection: 0..10 are owned from the start, the rest are won one by one."""
+    owned = [1] * 11 + [rng.choice([0, 1, 1, 3]) if rng.random() < p else 0 for _ in range(20)]
+    for i, n in enumerate(owned):
+        g.e.w8(data + 0xac + i, n)
+    return [i for i, n in enumerate(owned) if n]
+
+
+def badge_select(g, size, players):
+    """A CBadgeSelect as the game makes it: constructor, then the players' slots."""
+    e = g.e
+    this = e.malloc(0x300)
+    e.write(this, b"\xC3" * 0x300)
+    e.call("fn_8000A600", this)
+    for slot in range(4):
+        e.w32(this + 0x16c + 4 * slot, players[slot] if slot < len(players) else 4)
+    e.call("fn_8000A8C8", this, len(players) - 1)
+    return this
+
+
+def badge_select_state(g, this, list_off):
+    e = g.e
+    count = e.r32(this + 0x190)
+    return (count, list(e.read(this + list_off, max(0, min(count, 0x80)))), [e.r32(this + 0x1b8 + 4 * i) for i in range(4)],
+            list(e.read(this + 0x1b3, 4)), list(e.read(e.sym("lbl_801BC960"), 4)), e.r32(this + 0x160), e.r32(this + 0x180))
+
+
+def test_badge_select():
+    """The badge picker after a song: unchanged without extra badges, longer with them."""
+    for seed in range(6):
+        p = Pair(60 + seed)
+        rng = random.Random(seed)
+        players = [[0], [0, 1], [1, 0, 2], [0, 1, 2, 3], [2], [3, 1]][seed]
+        ops = [(rng.choice(["next", "next", "prev", "confirm", "get", "init", "draw"]), rng.randrange(len(players))) for _ in range(120)]
+        outs = []
+        saves = [new_save(g) for g in p.games]
+        p.sync_heap()
+        for g, (size, list_off), (obj, data) in zip(p.games, BADGE_SELECT, saves):
+            e = g.e
+            owned = own_badges(g, data, random.Random(seed * 7))
+            e.write(e.sym("lbl_801BC960"), bytes(random.Random(seed).choice(owned) for _ in range(4)))
+            g.log.clear()
+            this = badge_select(g, size, players)
+            e.w8(this + 0x150, 1)
+            rows = [badge_select_state(g, this, list_off)]
+            body = e.read(this, 0x194) + e.read(this + 0x1b3, 0x2d)
+            for op, slot in ops:
+                r = 0
+                if op == "next": e.call("fn_8000A930", this, slot)
+                elif op == "prev": e.call("fn_8000A9F8", this, slot)
+                elif op == "confirm": e.call("fn_8000AAB4", this, slot)
+                elif op == "get": r = e.call("fn_8000AB84", this, slot)
+                elif op == "init": e.call("fn_8000A818", this)
+                else: e.call("fn_8000AC24", this)
+                rows.append((r, badge_select_state(g, this, list_off)))
+            rest = e.read(this + size, 0x300 - size) if g is p.o else e.read(this + 0x194, 0x1f) + e.read(this + 0x260, 0xa0)
+            outs.append((rows, body, set(rest)))
+        check(outs[0][0] == outs[1][0] and outs[0][1] == outs[1][1], f"badge picker, {len(players)} players, {outs[0][0][0][0]} badges owned: "
+              "same list, cursors and chosen badges through 120 steps")
+        check(outs[0][2] == outs[1][2] == {0xC3}, "badge picker: nothing written outside the object or into the list's old place")
+        p.same_log("badge picker")
+
+    for extra in (11, 1, 96):
+        m = Modded(32, badge_extra=extra)
+        g, e = m.g, m.e
+        check(e.r32(e.sym("gBadgeExtra")) == extra, f"BADGE_EXTRA={extra} is read from SongInfo.res")
+        rng = random.Random(extra)
+        owned = own_badges(g, m.data, rng)
+        want = owned + list(range(32, 32 + extra))
+        cur = [want[-1], owned[3], 32, want[len(want) // 2]]
+        e.write(e.sym("lbl_801BC960"), bytes(cur))
+        this = badge_select(g, 0x260, [0, 1, 2, 3])
+        e.w8(this + 0x150, 1)
+        count, lst, cursors, _, _, _, _ = badge_select_state(g, this, 0x1e0)
+        check(count == len(want) and lst == want, f"{extra} extra badges: the picker offers the {len(owned)} owned badges, then 32..{31 + extra}")
+        e.call("fn_8000A818", this)
+        check(badge_select_state(g, this, 0x1e0)[2] == [want.index(c) for c in cur], "each player's cursor starts on their current badge, extra ones included")
+        good = True
+        pos = [want.index(c) for c in cur]
+        for step in range(3 * len(want)):
+            slot = step % 4
+            fn, d = ("fn_8000A930", 1) if step % 7 else ("fn_8000A9F8", -1)
+            e.call(fn, this, slot)
+            pos[slot] = (pos[slot] + d) % len(want)
+            st = badge_select_state(g, this, 0x1e0)
+            good &= st[2] == pos and st[4] == [want[q] for q in pos] and e.call("fn_8000AB84", this, slot) == want[pos[slot]]
+        seen = {want[q] for q in pos}
+        check(good, "stepping through the list wraps round at both ends and sets the players' badges")
+        g.log.clear()
+        e.w8(this + 0x1c8, 0)
+        e.call("fn_8000AC24", this)
+        drawn = [c[1] for c in g.log if c[0] == "fn_80057318" and 0x5208 <= c[1] < 0x5308]
+        check(drawn == [0x5208 + want[q] for q in pos] and any(b >= 32 for b in seen), f"the chosen badges are drawn as textures 0x5208 + number ({[hex(d) for d in drawn]})")
+        check(set(e.read(this + 0x260, 0xa0)) == {0xC3} and set(e.read(this + 0x194, 0x1f)) == {0xC3} and
+              set(e.read(this + 0x1e0 + count, 0x80 - count)) <= {0xC3}, "the list stays inside its 128 bytes at the end of the object")
+        g.log.clear()
+    m = Modded(32, badge_extra=97)
+    check(m.e.r32(m.e.sym("gBadgeExtra")) == 0, "BADGE_EXTRA above 96 is ignored")
+
+
+def pb_chance(g, list_off):
+    e = g.e
+    this = e.malloc(0x300)
+    e.write(this, b"\xC3" * 0x300)
+    e.call("fn_8002DA1C", this)
+    return this
+
+
+def pb_state(g, this, list_off):
+    e = g.e
+    count = e.r32(this + 0x1d0)
+    return (e.r32(this + 0x11c), e.r32(this + 0x1cc), count, list(e.read(this + list_off, max(0, min(count, 0x80)))),
+            list(e.read(e.sym("lbl_801BC960"), 4)), e.r32(this + 0x1c4), e.r32(this + 0x12c), list(e.read(this + 0x1f4, 3)))
+
+
+def pb_hooks(g, script):
+    """Pad input for fn_8002EC28: script is a list of (left/right bits, confirm) per frame."""
+    e = g.e
+    cfg = e.malloc(0x1100)
+    e.write(cfg, bytes(0x1100))
+    idle = e.malloc(0x200)
+    e.write(idle, bytes(0x200))
+    e.hook("fn_8006FE54", lambda e: e.ret(cfg))
+    e.hook("fn_8005AE74", lambda e: e.ret(idle))
+    state = {"frame": 0}
+    e.hook("fn_80069884", lambda e: e.ret(script[state["frame"]][0] if state["frame"] < len(script) else 0))
+    e.hook("fn_800695C8", lambda e: e.ret(script[state["frame"]][1] if state["frame"] < len(script) else 0))
+    return state
+
+
+def test_pb_badges():
+    """The badge picker after a mini-game high score (PbChance)."""
+    allow = {"fn_8006D850", "fn_8006D808", "fn_8006DA74", "fn_8006D8AC"}
+    for seed in range(8):
+        game = (0, 1, 2, 4, 3, 0, 2, 4)[seed]
+        score = (99999, 6000, 12500, 5, 100, 0, 99999, 1000)[seed]
+        player = seed % 4
+        rng = random.Random(seed)
+        script = [(0, 0)] * 70 + [(rng.choice([0, 1, 2, 2, 3]), 0) for _ in range(40)] + [(0, 1)] + [(0, 0)] * 80
+        p = Pair(80 + seed, allow=allow)
+        outs = []
+        saves = [new_save(g) for g in p.games]
+        p.sync_heap()
+        for g, (size, list_off), (obj, data) in zip(p.games, PB_CHANCE, saves):
+            e = g.e
+            owned = own_badges(g, data, random.Random(seed * 5))
+            e.write(e.sym("lbl_801BC960"), bytes(random.Random(seed).choice(owned) for _ in range(4)))
+            st = pb_hooks(g, script)
+            g.log.clear()
+            this = pb_chance(g, list_off)
+            rows = [pb_state(g, this, list_off)]
+            e.call("fn_8002DDFC", this, game, player, score)
+            rows.append(pb_state(g, this, list_off))
+            e.w32(this + 0xf8, 0x1300)                  # texture id base, as the mini-game scene sets it
+            for f in range(len(script)):
+                st["frame"] = f
+                e.call("fn_8002EC28", this)
+                rows.append(pb_state(g, this, list_off))
+                if f % 9 == 0 or 68 <= f <= 112:
+                    e.call("fn_8002FD58", this)         # draw: the calls (texture ids) are compared below
+            body = e.read(this, 0x1d4) + e.read(this + 0x1f4, 0x18)
+            rest = e.read(this + size, 0x300 - size) if g is p.o else e.read(this + 0x1d4, 0x20) + e.read(this + 0x28c, 0x74)
+            outs.append((rows, body, e.read(data + 0x3600, 0x398), set(rest)))
+        ranked = outs[0][0][1][5] != 0xFFFFFFFF
+        check(outs[0][0] == outs[1][0] and outs[0][1] == outs[1][1], f"mini-game {game}, score {score} ({'a record' if ranked else 'no record'}): same "
+              f"list, cursor and states through {len(script)} frames (ends in state {outs[0][0][-1][0]})")
+        check(outs[0][2] == outs[1][2], "mini-game records in the save file are the same")
+        check(outs[0][3] == outs[1][3] == {0xC3}, "PbChance: nothing written outside the object or into the list's old place")
+        p.same_log("PbChance")
+
+    for extra in (11, 96):
+        m = Modded(32, badge_extra=extra, allow=allow)
+        g, e = m.g, m.e
+        owned = own_badges(g, m.data, random.Random(extra))
+        want = owned + list(range(32, 32 + extra))
+        for player, current, moves in ((1, 32 + extra - 1, [2]), (0, owned[5], [1] * 7), (3, 33 if extra > 1 else 32, [2] * (len(want) + 3))):
+            e.write(e.sym("lbl_801BC960"), bytes([0, 0, 0, 0]))
+            e.w8(e.sym("lbl_801BC960") + player, current)
+            script = [(0, 0)] * 70 + [(mv, 0) for mv in moves] + [(0, 1)] + [(0, 0)] * 80
+            st = pb_hooks(g, script)
+            this = pb_chance(g, 0x20c)
+            e.call("fn_8002DDFC", this, 0, player, 0)          # mini-game 0 is a time: 0 beats everything
+            state = pb_state(g, this, 0x20c)
+            check(state[2] == len(want) and state[3] == want and state[1] == want.index(current),
+                  f"{extra} extra badges: the mini-game picker offers them after the owned ones and starts on the current badge ({current})")
+            record = m.data + 0x3634 + 0xc * state[5]          # mini-game 0: badge, score, date per rank
+            e.w8(record, 0x1f)
+            e.w32(this + 0xf8, 0x1300)
+            drawn = []
+            for f in range(len(script)):
+                st["frame"] = f
+                e.call("fn_8002EC28", this)
+                if pb_state(g, this, 0x20c)[0] == 2:
+                    del g.log[:]
+                    e.call("fn_8002FD58", this)
+                    ids = [c[1] for c in g.log if c[0] == "fn_80057318" and 0x1320 <= c[1] < 0x13a0]
+                    drawn.append(set(ids) == {0x1320 + want[pb_state(g, this, 0x20c)[1]]})      # once, or twice when it blinks
+            check(len(drawn) > 5 and all(drawn), "while choosing, the badge under the cursor is drawn as texture base + 0x20 + number")
+            pos = want.index(current)
+            for mv in moves:
+                pos = (pos + (1 if mv == 2 else -1)) % len(want)
+            check(e.r8(e.sym("lbl_801BC960") + player) == want[pos] and e.r8(record) == want[pos],
+                  f"badge {want[pos]} is chosen: it becomes player {player + 1}'s badge and is in the new record")
+            check(set(e.read(this + 0x28c, 0x74)) == {0xC3} and set(e.read(this + 0x1d4, 0x20)) == {0xC3},
+                  "the list stays inside its space at the end of the object")
+        # no record: the list is not built and the cursor search behaves as in the game
+        this = pb_chance(g, 0x20c)
+        e.call("fn_8002DDFC", this, 0, 0, 99999)
+        state = pb_state(g, this, 0x20c)
+        check(state[0] in (5, 0xf) and state[2] == 2 and state[5] == 0xFFFFFFFF, "a score that is no record: no picker, no list")
+        g.log.clear()
+
+
+def test_badge_panel():
+    """Badge numbers the disc has no picture for are shown as the unknown badge in the menus."""
+    for extra in (None, 11, 96):
+        m = Modded(32, badge_extra=extra, allow={"orig_fn_800486A4"})
+        e = m.e
+        n = extra or 0
+        panel, rows = e.malloc(0x200), e.malloc(0x100)
+        e.w32(panel + 0x128, rows)
+        good = True
+        for rank in range(3):
+            for b in list(range(-1, 140)) + [200, 255]:
+                args = [b, (b + 1) % 256, -1, 31]
+                e.call("fn_800486A4", panel, rank, *args)
+                got = [e.r32(rows + 16 * rank + 4 * i) for i in range(4)]
+                want = [(v if v == -1 or v <= 31 or 32 <= v < 32 + n else 0) & 0xFFFFFFFF for v in args]
+                good &= got == want
+        check(good, f"{n} extra badges: the record panel shows badges 0..{31 + n} and turns anything else into the unknown badge")
+    p = Pair(5)
+    outs = []
+    for g in p.games:
+        e = g.e
+        panel, rows = e.malloc(0x200), e.malloc(0x100)
+        e.w32(panel + 0x128, rows)
+        name = "orig_fn_800486A4" if g is p.m else "fn_800486A4"
+        for rank in range(3):
+            e.call(name, panel, rank, rank, 0x1f, 0xFFFFFFFF, 7 + rank)
+        outs.append(e.read(rows, 0x30))
+    check(outs[0] == outs[1], "the game's own panel code is unchanged under its new name")
+
+
+EXTRA += [test_badge_select, test_pb_badges, test_badge_panel]
+
+
+def badge_pixels(entry):
+    """A badge texture's pixels, decoded here independently of tools/songs/badges.py: C8 in 8x4
+    blocks, palette of 256 RGB5A3 colours."""
+    hdr = struct.unpack(">H", entry[12:14])[0]
+    img, pal = entry[hdr:hdr + 2304], struct.unpack(">256H", entry[hdr + 2304:hdr + 2816])
+    out = [None] * 2304
+    for i, index in enumerate(img):
+        block, inside = divmod(i, 32)
+        x, y = (block % 6) * 8 + inside % 8, (block // 6) * 4 + inside // 8
+        v = pal[index]
+        if v & 0x8000:
+            c = [(v >> 10) & 31, (v >> 5) & 31, v & 31]
+            out[y * 48 + x] = tuple((k << 3) | (k >> 2) for k in c) + (255,)
+        else:
+            a = (v >> 12) & 7
+            out[y * 48 + x] = tuple(((v >> s) & 15) * 17 for s in (8, 4, 0)) + ((a << 5) | (a << 2) | (a >> 1),)
+    return out
+
+
+def tiny_png(w, h, pixels, filters):
+    """A PNG written here (RGBA, 8 bits), each row with the filter type the list gives."""
+    import zlib
+    rows = [bytes(v for p in pixels[y * w:(y + 1) * w] for v in p) for y in range(h)]
+    raw, prev = bytearray(), bytes(4 * w)
+    for y, row in enumerate(rows):
+        f = filters[y % len(filters)]
+        raw.append(f)
+        for i, v in enumerate(row):
+            a = row[i - 4] if i >= 4 else 0
+            b = prev[i]
+            c = prev[i - 4] if i >= 4 else 0
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            pred = (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[f]
+            raw.append((v - pred) & 255)
+        prev = row
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+    half = len(raw) // 2            # the image data may come in several pieces
+    z = zlib.compress(bytes(raw))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"tEXt", b"Comment\0x")
+            + chunk(b"IDAT", z[:len(z) // 2]) + chunk(b"IDAT", z[len(z) // 2:]) + chunk(b"IEND", b""))
+
+
+def test_badge_files():
+    """The badge tools (tools/songs/badges.py) and the packs they put on a disc."""
+    import os, sys, tempfile
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "songs"))
+    import badges
+    rng = random.Random(12)
+    tmp = tempfile.mkdtemp(prefix="badges")
+
+    # --- PNG reader: every row filter, data in pieces, an extra chunk
+    w, h = 23, 17
+    px = [(rng.randrange(256), rng.randrange(256), (x * 11) % 256, rng.choice([0, 255, 255, rng.randrange(256)])) for y in range(h) for x in range(w)]
+    path = os.path.join(tmp, "f.png")
+    open(path, "wb").write(tiny_png(w, h, px, [0, 1, 2, 3, 4, 4, 3, 1]))
+    check(badges.read_png(path) == (w, h, px), "PNG reader: a file using all five row filters comes back pixel for pixel")
+    badges.write_png(path, w, h, px)
+    check(badges.read_png(path) == (w, h, px), "PNG writer and reader agree")
+
+    # --- scaling
+    big = [((x // 2 * 40) % 256, (y // 2 * 30) % 256, 77, 255) for y in range(96) for x in range(96)]
+    small = badges.fit(96, 96, big)
+    check(small == [((x * 40) % 256, (y * 30) % 256, 77, 255) for y in range(48) for x in range(48)], "scaling 96x96 to 48x48 averages 2x2 pixels")
+    wide = badges.fit(100, 50, [(200, 100, 50, 255)] * 5000)
+    rows = [y for y in range(48) if any(wide[y * 48 + x][3] for x in range(48))]
+    check(rows == list(range(12, 36)) and all(wide[y * 48 + x] == (200, 100, 50, 255) for y in rows for x in range(48))
+          and wide[0] == (0, 0, 0, 0), "a 100x50 picture keeps its shape: 48x24, centred, transparent above and below")
+    half = badges.fit(96, 96, [(255, 0, 0, 255) if (x + y) % 2 else (0, 0, 255, 0) for y in range(96) for x in range(96)])
+    check(set(half) == {(255, 0, 0, 128)}, "transparent pixels do not darken their neighbours when scaled")
+    check(badges.fit(48, 48, big[:2304]) == big[:2304], "a 48x48 picture is used as it is")
+
+    # --- colour reduction and the texture format
+    retail = open("orig/GY2E01/files/_us/Select/badge_tex.nut", "rb").read()
+    base_entries = badges.pack_entries(retail)
+    check(len(base_entries) == 32 and all(len(x) == 2912 for x in base_entries), "the game's pack: 32 textures of 2912 bytes")
+    few = [(rng.choice([0, 82, 255]), rng.choice([0, 132, 255]), rng.choice([0, 255]), rng.choice([255, 255, 109, 0])) for _ in range(2304)]
+    shown = badge_pixels(badges.encode_entry(few, base_entries[1]))
+    def as_stored(p):       # what RGB5A3 can hold
+        if p[3] >= 240:
+            return tuple(((v * 31 + 127) // 255 << 3) | ((v * 31 + 127) // 255 >> 2) for v in p[:3]) + (255,)
+        a = (p[3] * 7 + 127) // 255
+        return (0, 0, 0, 0) if a == 0 else tuple(((v * 15 + 127) // 255) * 17 for v in p[:3]) + ((a << 5) | (a << 2) | (a >> 1),)
+    check(shown == [as_stored(p) for p in few], "a picture with few colours is stored exactly (to the precision of the format)")
+    many = [((x * 5 + y) % 256, (y * 5) % 256, (x * y * 3) % 256, 255 if (x - 24) ** 2 + (y - 24) ** 2 < 520 else 0) for y in range(48) for x in range(48)]
+    entry = badges.encode_entry(many, base_entries[1])
+    shown = badge_pixels(entry)
+    err = [abs(a[c] * a[3] - b[c] * b[3]) / 255 for a, b in zip(shown, many) for c in range(3)]
+    check(len(entry) == 2912 and entry[:0x40] == base_entries[1][:0x40] and all(a[3] == b[3] for a, b in zip(shown, many))
+          and sum(err) / len(err) < 8 and max(err) < 60,
+          f"a picture with {len(set(many))} colours is reduced to 256: mean error {sum(err) / len(err):.1f}, worst {max(err):.0f} of 255, shape kept")
+    check([badge_pixels(x) for x in base_entries[:6]] == [badges.decode_entry(x) for x in base_entries[:6]], "the tool reads the game's badges as this test does")
+    worst = 0
+    for x in base_entries:
+        again = badges.encode_entry(badges.decode_entry(x), base_entries[1])
+        worst = max(worst, max(max(abs(a[3] - b[3]), max(abs(a[c] * a[3] - b[c] * b[3]) / 255 for c in range(3)))
+                               for a, b in zip(badge_pixels(again), badge_pixels(x))))
+    check(worst <= 4, f"decoding and encoding the game's badges gives the same pictures (largest visible difference {worst:.0f} of 255)")
+
+    # --- a library: list handling, and importing only what is new
+    lib = os.path.join(tmp, "lib")
+    os.makedirs(os.path.join(lib, "_badges"))
+    badges.write_png(os.path.join(lib, "_badges", "zebra.png"), 96, 96, big)
+    badges.write_png(os.path.join(lib, "_badges", "Apple.png"), 48, 48, few)
+    check(badges.read_list(lib) == ["Apple.png", "zebra.png"], "PNG files dropped into _badges are put on badgelist.txt")
+    badges.write_png(os.path.join(lib, "_badges", "mid.png"), 48, 48, many)
+    check(badges.read_list(lib) == ["Apple.png", "zebra.png", "mid.png"], "later files go to the end of the list: earlier badges keep their numbers")
+    added = badges.import_badges("orig/GY2E01", lib, "us", base="orig/GY2E01", log=lambda s: None)
+    check(added == [], "importing the base disc's own badges adds nothing")
+    if os.path.isdir("../versions/dk2jp"):
+        added = badges.import_badges("../versions/dk2jp", lib, "jp", base="orig/GY2E01", log=lambda s: None)
+        check(added == ["jp_%02d.png" % i for i in list(range(1, 11)) + [21]], f"Donkey Konga 2 (Japan): eleven badges the US game does not have ({len(added)})")
+        check(badges.import_badges("../versions/dk2jp", lib, "jp", base="orig/GY2E01", log=lambda s: None) == [], "importing twice adds nothing")
+        if os.path.isdir("../versions/dk3jp"):
+            check(badges.import_badges("../versions/dk3jp", lib, "dk3", base="orig/GY2E01", log=lambda s: None) == [],
+                  "Donkey Konga 3 has nothing that the US and Japanese Donkey Konga 2 do not")
+    # --- building: every pack of the base disc gets the library's badges after its own 32
+    out = os.path.join(tmp, "disc")
+    names = badges.read_list(lib)
+    n = badges.build_packs("orig/GY2E01", out, lib, log=lambda s: None)
+    check(n == len(names), f"{n} badges are put on the disc")
+    g = Game(MOD_ELF)
+    e = g.e
+    for rel in ("files/Select/badge_tex.nut", "files/_us/Select/badge_tex.nut"):
+        data = open(os.path.join(out, rel), "rb").read()
+        orig = badges.pack_entries(open(os.path.join("orig/GY2E01", rel), "rb").read())
+        got = badges.pack_entries(data)
+        nut, _ = load_file(e, os.path.join(out, rel))
+        count = e.call("fn_800866D0", nut)              # the game's own pack reader: count, then ids
+        ids, p_ = [], nut + 0x20
+        for i in range(count if count < 0x1000 else 0):
+            ids.append(e.call("fn_80086934", p_))
+            p_ += e.r32(p_)
+        check(count == 32 + n and ids == [0x200 + i for i in range(count)] and p_ == nut + len(data) and got[:32] == orig,
+              f"{rel}: the game reads {count} textures, ids 0x200.., the first 32 untouched")
+        check(all(len(x) == 2912 and x[:0x48] == orig[1][:0x48] for x in got[32:]), f"{rel}: the added textures have the game's badge format")
+    lib_px = [badges.fit(*badges.read_png(os.path.join(lib, "_badges", nm))) for nm in names]
+    disc_px = [badge_pixels(x) for x in got[32:]]
+    worst = max(sum(abs(a[c] * a[3] - b[c] * b[3]) / 255 for a, b in zip(x, y) for c in range(3)) / (3 * 2304) for x, y in zip(lib_px, disc_px))
+    check(worst < 8, f"each added texture shows its PNG (largest mean difference {worst:.1f} of 255)")
+    check(badges.build_packs("orig/GY2E01", out, None) == 0 and open(os.path.join(out, "files/_us/Select/badge_tex.nut"), "rb").read() == retail,
+          "building without badges puts the game's own pack back")
+    for k in range(97 - len(names)):
+        badges.write_png(os.path.join(lib, "_badges", "more%03d.png" % k), 48, 48, few)
+    try:
+        badges.build_packs("orig/GY2E01", out, lib)
+        check(False, "more than 96 extra badges are refused")
+    except ValueError:
+        check(True, "more than 96 extra badges are refused")
+    import shutil
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+EXTRA += [test_badge_files]
